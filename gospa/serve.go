@@ -18,7 +18,7 @@ import (
 // noCache lets a browser keep an answer but check it with the server on every load.
 const noCache = "no-cache"
 
-// maxLinksToFollow is the most links in a row a name may pass through on its way to a file.
+// maxLinksToFollow is the most links a name may pass through on its way to a file.
 const maxLinksToFollow = 40
 
 // errNoFile is the error of a name that names no regular file a folder may send.
@@ -77,33 +77,105 @@ func checkRegularFile(fsys fs.FS, name string) error {
 
 // checkRegularFileThroughLinks returns nil when name is a regular file of linkFS, or links inside linkFS ending at one.
 func checkRegularFileThroughLinks(linkFS fs.ReadLinkFS, name string) error {
-	for range maxLinksToFollow {
-		info, err := linkFS.Lstat(name)
-		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
-			return checkStatResult(info, err)
+	info, err := linkFS.Lstat(name)
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return checkStatResult(info, err)
+	}
+	info, err = fileInfoThroughLinks(linkFS, name)
+	return checkStatResult(info, err)
+}
+
+// linkWalk is a name of linkFS followed one segment at a time, with the part walked so far holding no link.
+type linkWalk struct {
+	linkFS            fs.ReadLinkFS
+	prefix            string
+	prefixInfo        fs.FileInfo
+	segmentsLeft      []string
+	followedLinkCount int
+}
+
+// fileInfoThroughLinks returns the details of what name reaches in linkFS when each link along it is followed in turn.
+func fileInfoThroughLinks(linkFS fs.ReadLinkFS, name string) (fs.FileInfo, error) {
+	walk := &linkWalk{linkFS: linkFS, prefix: ".", segmentsLeft: strings.Split(name, "/")}
+	for len(walk.segmentsLeft) > 0 {
+		if walk.prefixInfo != nil && !walk.prefixInfo.IsDir() {
+			return nil, errNoFile
 		}
-		target, err := linkFS.ReadLink(name)
-		if errors.Is(err, fs.ErrPermission) {
-			return err
+		if err := walk.followNextSegment(); err != nil {
+			return nil, err
 		}
-		slashTarget := filepath.ToSlash(target)
-		if err != nil || path.IsAbs(slashTarget) {
+	}
+	if walk.prefixInfo == nil {
+		return nil, errNoFile
+	}
+	return walk.prefixInfo, nil
+}
+
+// followNextSegment moves the walk past its next segment, putting the target of a link in its place.
+func (walk *linkWalk) followNextSegment() error {
+	segment := walk.segmentsLeft[0]
+	walk.segmentsLeft = walk.segmentsLeft[1:]
+	switch segment {
+	case "", ".":
+		return nil
+	case "..":
+		if walk.prefix == "." {
 			return errNoFile
 		}
-		name = path.Join(path.Dir(name), slashTarget)
+		walk.prefix, walk.prefixInfo = path.Dir(walk.prefix), nil
+		return nil
 	}
-	return errNoFile
+	nextName := path.Join(walk.prefix, segment)
+	info, err := walk.linkFS.Lstat(nextName)
+	if err != nil {
+		return checkStatResult(info, err)
+	}
+	if info.Mode()&fs.ModeSymlink == 0 {
+		walk.prefix, walk.prefixInfo = nextName, info
+		return nil
+	}
+	walk.followedLinkCount++
+	if walk.followedLinkCount > maxLinksToFollow {
+		return errNoFile
+	}
+	target, err := linkTarget(walk.linkFS, nextName)
+	if err != nil {
+		return err
+	}
+	walk.segmentsLeft = append(strings.Split(target, "/"), walk.segmentsLeft...)
+	return nil
+}
+
+// linkTarget returns the target of the link name in linkFS in slash form.
+func linkTarget(linkFS fs.ReadLinkFS, name string) (string, error) {
+	target, err := linkFS.ReadLink(name)
+	if err != nil {
+		return "", permissionErrorOrNoFile(err)
+	}
+	slashTarget := filepath.ToSlash(target)
+	if slashTarget == "" || path.IsAbs(slashTarget) {
+		return "", errNoFile
+	}
+	return slashTarget, nil
 }
 
 // checkStatResult returns nil for the details of a regular file, err when it is a permission error, or else errNoFile.
 func checkStatResult(info fs.FileInfo, err error) error {
-	if errors.Is(err, fs.ErrPermission) {
-		return err
+	if err != nil {
+		return permissionErrorOrNoFile(err)
 	}
-	if err != nil || !info.Mode().IsRegular() {
+	if !info.Mode().IsRegular() {
 		return errNoFile
 	}
 	return nil
+}
+
+// permissionErrorOrNoFile returns err when it is a permission error, or else errNoFile.
+func permissionErrorOrNoFile(err error) error {
+	if errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	return errNoFile
 }
 
 // sendOpenError answers 403 when err says a file may not be opened, and 500 for any other err.

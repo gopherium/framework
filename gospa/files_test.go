@@ -477,17 +477,28 @@ func TestFilesSendsAFileWithNoDateThatCannotSeekWithNothingToCheck(t *testing.T)
 func TestFilesFollowsTheLinksOfASubFolderOnlyInsideIt(t *testing.T) {
 	t.Parallel()
 
-	folder := folderWithDates("public/logo.png", "public/docs/guide.pdf", "private.png")
-	for name, target := range map[string]string{
-		"public/link.png":     "logo.png",
-		"public/docs/up.png":  "../logo.png",
-		"public/chain.png":    "link.png",
-		"public/docs-link":    "docs",
-		"public/outside.png":  "../private.png",
-		"public/absolute.png": "/logo.png",
-		"public/loop.png":     "loop.png",
-		"public/dangling.png": "missing.png",
-	} {
+	folder := folderWithDates("public/logo.png", "public/docs/guide.pdf", "public/private.png", "private.png")
+	linkTargets := map[string]string{
+		"public/link.png":       "logo.png",
+		"public/docs/up.png":    "../logo.png",
+		"public/chain.png":      "link.png",
+		"public/dotted.pdf":     "./docs/./guide.pdf",
+		"public/docs-link":      "docs",
+		"public/docs-up":        "docs/..",
+		"public/outside.png":    "../private.png",
+		"public/absolute.png":   "/logo.png",
+		"public/loop.png":       "loop.png",
+		"public/dangling.png":   "missing.png",
+		"public/empty.png":      "",
+		"public/via-empty.png":  "empty.png/logo.png",
+		"public/file-slash.png": "logo.png/",
+		"public/file-up.png":    "logo.png/../logo.png",
+		"public/chain-41.png":   "logo.png",
+	}
+	for linkNumber := 1; linkNumber <= 40; linkNumber++ {
+		linkTargets["public/chain-"+strconv.Itoa(linkNumber)+".png"] = "chain-" + strconv.Itoa(linkNumber+1) + ".png"
+	}
+	for name, target := range linkTargets {
 		folder[name] = &fstest.MapFile{Data: []byte(target), Mode: fs.ModeSymlink, ModTime: buildTime}
 	}
 	subFolder, err := fs.Sub(folder, "public")
@@ -496,14 +507,22 @@ func TestFilesFollowsTheLinksOfASubFolderOnlyInsideIt(t *testing.T) {
 	}
 	handler := gospa.Files(subFolder, gospa.FilesOptions{})
 	for target, want := range map[string]int{
-		"/link.png":     http.StatusOK,
-		"/docs/up.png":  http.StatusOK,
-		"/chain.png":    http.StatusOK,
-		"/docs-link":    http.StatusNotFound,
-		"/outside.png":  http.StatusNotFound,
-		"/absolute.png": http.StatusNotFound,
-		"/loop.png":     http.StatusNotFound,
-		"/dangling.png": http.StatusNotFound,
+		"/link.png":       http.StatusOK,
+		"/docs/up.png":    http.StatusOK,
+		"/chain.png":      http.StatusOK,
+		"/chain-2.png":    http.StatusOK,
+		"/dotted.pdf":     http.StatusOK,
+		"/docs-link":      http.StatusNotFound,
+		"/docs-up":        http.StatusNotFound,
+		"/outside.png":    http.StatusNotFound,
+		"/absolute.png":   http.StatusNotFound,
+		"/loop.png":       http.StatusNotFound,
+		"/dangling.png":   http.StatusNotFound,
+		"/empty.png":      http.StatusNotFound,
+		"/via-empty.png":  http.StatusNotFound,
+		"/file-slash.png": http.StatusNotFound,
+		"/file-up.png":    http.StatusNotFound,
+		"/chain-1.png":    http.StatusNotFound,
 	} {
 		if answer := answerTo(handler, http.MethodGet, target); answer.Code != want {
 			t.Errorf("GET %s = %d %q, want %d", target, answer.Code, answer.Body, want)

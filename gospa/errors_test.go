@@ -80,18 +80,22 @@ func TestFilesAnswersForbiddenForAFileInAFolderItMayNotLookInto(t *testing.T) {
 	}
 }
 
-func TestFilesAnswersForbiddenForALinkItMayNotRead(t *testing.T) {
+func TestFilesAnswersForbiddenForALinkItMayNotFollow(t *testing.T) {
 	t.Parallel()
 
-	folderWithALink := folderWithDates("public/logo.png")
-	folderWithALink["public/link.png"] = &fstest.MapFile{Data: []byte("logo.png"), Mode: fs.ModeSymlink}
-	folder := lookupDeniedFS{folder: folderWithALink, isDeniedLink: map[string]bool{"public/link.png": true}}
-	subFolder, err := fs.Sub(folder, "public")
-	if err != nil {
-		t.Fatalf("Sub() = %v", err)
-	}
-	handler := gospa.Files(subFolder, gospa.FilesOptions{NotFound: callersNotFound})
-	if answer := answerTo(handler, http.MethodGet, "/link.png"); answer.Code != http.StatusForbidden {
-		t.Errorf("GET /link.png it may not read from a sub folder = %d %q, want 403", answer.Code, answer.Body)
+	for name, deniedFolder := range map[string]lookupDeniedFS{
+		"a link it may not read":                    {isDeniedLink: map[string]bool{"public/link.png": true}},
+		"a link into a folder it may not look into": {isDeniedName: map[string]bool{"public/private/logo.png": true}},
+	} {
+		deniedFolder.folder = folderWithDates("public/private/logo.png")
+		deniedFolder.folder["public/link.png"] = &fstest.MapFile{Data: []byte("private/logo.png"), Mode: fs.ModeSymlink}
+		subFolder, err := fs.Sub(deniedFolder, "public")
+		if err != nil {
+			t.Fatalf("Sub() = %v", err)
+		}
+		handler := gospa.Files(subFolder, gospa.FilesOptions{NotFound: callersNotFound})
+		if answer := answerTo(handler, http.MethodGet, "/link.png"); answer.Code != http.StatusForbidden {
+			t.Errorf("GET /link.png, %s, from a sub folder = %d %q, want 403", name, answer.Code, answer.Body)
+		}
 	}
 }
