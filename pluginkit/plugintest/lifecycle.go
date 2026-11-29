@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/gopherium/framework/pluginkit"
@@ -37,7 +38,7 @@ var checks = []func(plugin pluginkit.Plugin, stepBudget time.Duration) []Finding
 	startStopAgainFindings, stopTwiceFindings,
 }
 
-// LifecycleFindings registers a new plugin from newDeps for each check and returns each promise the plugin breaks.
+// LifecycleFindings registers a new plugin from newDeps for each check and returns each promise it breaks, once.
 func LifecycleFindings[D any, P pluginkit.Plugin](
 	registration pluginkit.Registration[D, P], newDeps func() D, stepBudget time.Duration,
 ) []Finding {
@@ -47,7 +48,17 @@ func LifecycleFindings[D any, P pluginkit.Plugin](
 		if registerFinding != nil {
 			return append(findings, *registerFinding)
 		}
-		findings = append(findings, check(plugin, stepBudget)...)
+		findings = appendOnce(findings, check(plugin, stepBudget))
+	}
+	return findings
+}
+
+// appendOnce appends to findings each finding of checkFindings that findings does not hold yet.
+func appendOnce(findings, checkFindings []Finding) []Finding {
+	for _, checkFinding := range checkFindings {
+		if !slices.Contains(findings, checkFinding) {
+			findings = append(findings, checkFinding)
+		}
 	}
 	return findings
 }
@@ -163,14 +174,14 @@ func startStopAgainFindings(plugin pluginkit.Plugin, stepBudget time.Duration) [
 	return findingsOf(RuleStartStopAgain, fixStartStopAgain, firstProblemOf(calls, stepBudget))
 }
 
-// stopTwiceFindings returns the finding of a second Stop that fails after a Start and a Stop that kept their promises.
+// stopTwiceFindings starts a plugin and stops it twice, naming a failing Start or first Stop under start-stop-again.
 func stopTwiceFindings(plugin pluginkit.Plugin, stepBudget time.Duration) []Finding {
 	callsBeforeSecondStop := []lifecycleCall{
 		{name: "the first Start", method: plugin.Start},
 		{name: "the first Stop", method: plugin.Stop},
 	}
-	if firstProblemOf(callsBeforeSecondStop, stepBudget) != "" {
-		return nil
+	if problem := firstProblemOf(callsBeforeSecondStop, stepBudget); problem != "" {
+		return findingsOf(RuleStartStopAgain, fixStartStopAgain, problem)
 	}
 	secondStop := lifecycleCall{name: "the second of two Stops", method: plugin.Stop}
 	return findingsOf(RuleStopTwice, fixStopTwice, secondStop.problem(stepBudget))

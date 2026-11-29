@@ -54,24 +54,26 @@ type startStopCall struct {
 
 // pluginChecksWorld is what one scenario of the plugin checks feature fakes, records and finds.
 type pluginChecksWorld struct {
-	mu               sync.Mutex
-	endOfScenario    chan struct{}
-	pluginID         string
-	claimedID        string
-	hasRoutes        bool
-	hasRoutesLock    bool
-	answersNoPlugin  bool
-	answersNoHandler bool
-	faults           map[string]func()
-	callErrors       map[string]error
-	builtDeps        []fakeDeps
-	receivedDeps     []fakeDeps
-	plugins          []*fakePlugin
-	startStopCalls   []startStopCall
-	findings         []plugintest.Finding
-	manifest         wire.Manifest
-	reservedIDs      []string
-	idCheckErr       error
+	mu                 sync.Mutex
+	endOfScenario      chan struct{}
+	pluginID           string
+	claimedID          string
+	hasRoutes          bool
+	hasRoutesLock      bool
+	keepsPortAfterStop bool
+	isPortInUse        bool
+	answersNoPlugin    bool
+	answersNoHandler   bool
+	faults             map[string]func()
+	callErrors         map[string]error
+	builtDeps          []fakeDeps
+	receivedDeps       []fakeDeps
+	plugins            []*fakePlugin
+	startStopCalls     []startStopCall
+	findings           []plugintest.Finding
+	manifest           wire.Manifest
+	reservedIDs        []string
+	idCheckErr         error
 }
 
 // fakePlugin is the plugin each Register of a plugin checks scenario builds, whose calls run the scenario's faults.
@@ -90,11 +92,14 @@ func (p *fakePlugin) ID() string {
 	return p.id
 }
 
-// Start notes the call and its context, then runs the fault of the first or the second Start and answers its error.
+// Start notes the call and its context, takes the port the scenario gives, then answers the error of this Start.
 func (p *fakePlugin) Start(ctx context.Context) error {
 	call := p.startCallName()
 	p.noteFirstCall(call)
 	p.world.recordCall(ctx, "Start")
+	if err := p.world.takePort(); err != nil {
+		return err
+	}
 	return p.world.answerCall(call)
 }
 
@@ -169,6 +174,20 @@ func (w *pluginChecksWorld) recordCall(ctx context.Context, method string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.startStopCalls = append(w.startStopCalls, call)
+}
+
+// takePort marks the port in use when the plugin keeps it after Stop, answering an error when it is in use already.
+func (w *pluginChecksWorld) takePort() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.keepsPortAfterStop {
+		return nil
+	}
+	if w.isPortInUse {
+		return errors.New("port in use")
+	}
+	w.isPortInUse = true
+	return nil
 }
 
 // runFault runs the fault the scenario gives the call these words name, if it gives one.
@@ -252,6 +271,12 @@ func (w *pluginChecksWorld) leaveOutRoutes(id string) {
 func (w *pluginChecksWorld) addRoutesLock(id string) {
 	w.pluginID = id
 	w.hasRoutesLock = true
+}
+
+// keepPortAfterStop names the fake plugin id and has each Start take one port that no Stop releases.
+func (w *pluginChecksWorld) keepPortAfterStop(id string) {
+	w.pluginID = id
+	w.keepsPortAfterStop = true
 }
 
 // answerError names the fake plugin id and has the call these words name answer an error with text.
@@ -457,6 +482,7 @@ func givenPluginChecks(sc *godog.ScenarioContext, w *pluginChecksWorld) {
 	sc.Step(`^the plugin "([^"]*)" keeps every promise$`, w.keepEveryPromise)
 	sc.Step(`^the plugin "([^"]*)" has no routes and no public paths$`, w.leaveOutRoutes)
 	sc.Step(`^the plugin "([^"]*)" guards Routes and PublicPaths with one lock$`, w.addRoutesLock)
+	sc.Step(`^the plugin "([^"]*)" keeps its port after Stop$`, w.keepPortAfterStop)
 	sc.Step(`^the plugin "([^"]*)" answers the error "([^"]*)" from (`+errorCallsPattern+`)$`, w.answerError)
 	sc.Step(`^the plugin "([^"]*)" panics with "([^"]*)" in (`+callsPattern+`)$`, w.panicIn)
 	sc.Step(`^the plugin "([^"]*)" never returns from (`+callsPattern+`)$`, w.blockCall)

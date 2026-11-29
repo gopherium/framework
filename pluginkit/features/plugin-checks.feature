@@ -8,9 +8,10 @@ Feature: Checking the promises a plugin makes to its host from its own tests
   Each check registers a new plugin from new dependencies, so one broken
   promise does not hide another, and a call that never returns is cut at
   the time limit. A Start or a Stop that fails before a second Stop is
-  named once, under start-stop-again. Each finding names its rule, the
-  problem and the fix. An application can also check one manifest's id
-  against the ids it reserves and the names the generated wiring uses.
+  named under start-stop-again, and a finding two checks give alike is
+  named once. Each finding names its rule, the problem and the fix. An
+  application can also check one manifest's id against the ids it
+  reserves and the names the generated wiring uses.
 
   Scenario: A plugin that keeps every promise gives no finding
     Given the plugin "events" keeps every promise
@@ -76,6 +77,14 @@ Feature: Checking the promises a plugin makes to its host from its own tests
       | start-stop-again    | the second Start answered the error: already started       |
       | stop-twice          | the second of two Stops answered the error: already closed |
     And every Register of "events" received dependencies built for it alone
+
+  Scenario: A Start that fails only on the plugin of a later check is still named
+    Given the plugin "events" keeps its port after Stop
+    When the application checks the lifecycle of "events" with a time limit of 200ms
+    Then the check gives these findings, in this order:
+      | rule             | problem                                          |
+      | start-stop-again | the second Start answered the error: port in use |
+      | start-stop-again | the first Start answered the error: port in use  |
 
   Scenario: A call that never returns is cut at the time limit and the later checks still run
     Given the plugin "events" never returns from Routes

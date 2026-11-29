@@ -310,6 +310,23 @@ func (p routesLockPlugin) PublicPaths() []string {
 	return []string{"/feed.xml"}
 }
 
+// lifecycleErrorPlugin is a plugin held by value whose Start and Stop answer the errors it holds.
+type lifecycleErrorPlugin struct {
+	valuePlugin
+	startErr error
+	stopErr  error
+}
+
+// Start answers the plugin's Start error.
+func (p lifecycleErrorPlugin) Start(context.Context) error {
+	return p.startErr
+}
+
+// Stop answers the plugin's Stop error.
+func (p lifecycleErrorPlugin) Stop(context.Context) error {
+	return p.stopErr
+}
+
 // mapHandler is a handler whose type is a map.
 type mapHandler map[string]string
 
@@ -615,6 +632,45 @@ func TestLifecycleFindingsNamesABrokenPromiseOfASecondStopAfterOneStartUnderItsR
 	t.Parallel()
 
 	wantOneFindingForEachCase(t, failureCases(secondOfTwoStopsName, stopTwiceFinding))
+}
+
+func TestLifecycleFindingsNamesAStartOrAStopThatFailsOnlyBeforeASecondStopUnderStartStopAgain(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		stopTwicePlugin lifecycleErrorPlugin
+		want            plugintest.Finding
+	}{
+		"a Start": {
+			lifecycleErrorPlugin{startErr: errors.New("port in use")},
+			startStopAgainFinding("the first Start answered the error: port in use"),
+		},
+		"a Stop": {
+			lifecycleErrorPlugin{stopErr: errors.New("already closed")},
+			startStopAgainFinding("the first Stop answered the error: already closed"),
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			runWithFakePluginFactory(t, func(t *testing.T, factory *fakePluginFactory) {
+				registration := pluginkit.Registration[fakeDeps, pluginkit.Plugin]{
+					ID: "events",
+					Register: func(deps fakeDeps) (pluginkit.Plugin, error) {
+						if deps.callNumber == 6 {
+							return tc.stopTwicePlugin, nil
+						}
+						return factory.register(deps)
+					},
+				}
+
+				findings := plugintest.LifecycleFindings(registration, factory.newDeps, stepBudget)
+
+				wantFindings(t, findings, []plugintest.Finding{tc.want})
+			})
+		})
+	}
 }
 
 func TestLifecycleFindingsGivesNoHandlerForARoutesThatAnswersANilFunctionMapSliceOrChannel(t *testing.T) {
