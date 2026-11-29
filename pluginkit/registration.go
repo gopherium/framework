@@ -6,7 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
+
+	"github.com/gopherium/framework/pluginkit/internal/anyvalue"
 )
 
 // errNoPlugin is the failure of a Register that answered neither a plugin nor an error.
@@ -40,34 +41,21 @@ func RegisterEach[D any, P interface{ ID() string }](
 	return outcome
 }
 
-// register calls entry's Register with deps inside a recover, naming the plugin in any failure.
-func register[D any, P interface{ ID() string }](entry Registration[D, P], deps D) (plugin P, err error) {
-	err = guarded(context.Background(), entry.ID+" "+string(StepRegister), func(context.Context) error {
+// register calls registration's Register with deps inside a recover, naming the plugin in any failure.
+func register[D any, P interface{ ID() string }](registration Registration[D, P], deps D) (plugin P, err error) {
+	err = runWithRecover(context.Background(), registration.ID+" "+string(StepRegister), func(context.Context) error {
 		var registerErr error
-		plugin, registerErr = entry.Register(deps)
+		plugin, registerErr = registration.Register(deps)
 		if registerErr != nil {
 			return registerErr
 		}
-		if isNil(plugin) {
+		if anyvalue.IsNil(plugin) {
 			return errNoPlugin
 		}
-		if id := plugin.ID(); id != entry.ID {
+		if id := plugin.ID(); id != registration.ID {
 			return fmt.Errorf("the plugin calls itself %q", id)
 		}
 		return nil
 	})
 	return plugin, err
-}
-
-// isNil reports whether plugin holds nothing: a nil interface, pointer, map, slice, channel or function.
-func isNil(plugin any) bool {
-	value := reflect.ValueOf(plugin)
-	switch value.Kind() {
-	case reflect.Invalid:
-		return true
-	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func:
-		return value.IsNil()
-	default:
-		return false
-	}
 }

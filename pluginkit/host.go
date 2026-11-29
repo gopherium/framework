@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/gopherium/framework/pluginkit/internal/anyvalue"
 )
 
 var (
@@ -67,7 +69,7 @@ func (h *Host) Start(ctx context.Context, stopGrace time.Duration) error {
 		return err
 	}
 	for i, p := range h.plugins {
-		if err := safeCall(ctx, p.ID(), "start", p.Start); err != nil {
+		if err := runPluginOperation(ctx, p.ID(), "start", p.Start); err != nil {
 			return errors.Join(err, h.rollBack(ctx, stopGrace, i-1))
 		}
 	}
@@ -101,7 +103,7 @@ func (h *Host) readVersions(ctx context.Context) (map[string]string, error) {
 	if h.store == nil {
 		return versions, nil
 	}
-	err := guarded(ctx, "read the migration versions", func(ctx context.Context) error {
+	err := runWithRecover(ctx, "read the migration versions", func(ctx context.Context) error {
 		var err error
 		versions, err = h.store.Versions(ctx)
 		return err
@@ -109,33 +111,33 @@ func (h *Host) readVersions(ctx context.Context) (map[string]string, error) {
 	return versions, err
 }
 
-// migrateUnlessCurrent applies and records p's schema unless versions holds it, answering the step an error came from.
-func (h *Host) migrateUnlessCurrent(ctx context.Context, p Plugin, versions map[string]string) (Step, error) {
-	migrator, ok, err := h.migratorFor(ctx, p)
+// migrateUnlessCurrent applies and records plugin's schema unless versions holds it, answering the step of any error.
+func (h *Host) migrateUnlessCurrent(ctx context.Context, plugin Plugin, versions map[string]string) (Step, error) {
+	migrator, ok, err := h.migratorFor(ctx, plugin)
 	if err != nil || !ok {
 		return StepMigrate, err
 	}
 	versioner, ok := migrator.(MigrationVersioner)
 	if !ok || h.store == nil {
-		return StepMigrate, safeCall(ctx, p.ID(), "migrate", migrator.Migrate)
+		return StepMigrate, runPluginOperation(ctx, plugin.ID(), "migrate", migrator.Migrate)
 	}
-	version, err := migrationVersion(ctx, p.ID(), versioner)
-	if err != nil || version == versions[p.ID()] {
+	version, err := migrationVersion(ctx, plugin.ID(), versioner)
+	if err != nil || version == versions[plugin.ID()] {
 		return StepMigrate, err
 	}
-	if err := safeCall(ctx, p.ID(), "migrate", migrator.Migrate); err != nil {
+	if err := runPluginOperation(ctx, plugin.ID(), "migrate", migrator.Migrate); err != nil {
 		return StepMigrate, err
 	}
-	return StepRecord, safeCall(ctx, p.ID(), "record", func(ctx context.Context) error {
-		return h.store.Record(ctx, p.ID(), version)
+	return StepRecord, runPluginOperation(ctx, plugin.ID(), "record", func(ctx context.Context) error {
+		return h.store.Record(ctx, plugin.ID(), version)
 	})
 }
 
-// migratorFor returns the [Migrator] the lookup gives for p, or p itself when the lookup gives none.
-func (h *Host) migratorFor(ctx context.Context, p Plugin) (migrator Migrator, ok bool, err error) {
+// migratorFor returns the [Migrator] the lookup gives for plugin, or plugin itself when the lookup gives none.
+func (h *Host) migratorFor(ctx context.Context, plugin Plugin) (migrator Migrator, ok bool, err error) {
 	if h.migratorOf != nil {
-		err = safeCall(ctx, p.ID(), "migrator lookup", func(context.Context) error {
-			migrator, ok = h.migratorOf(p)
+		err = runPluginOperation(ctx, plugin.ID(), "migrator lookup", func(context.Context) error {
+			migrator, ok = h.migratorOf(plugin)
 			if ok && migrator == nil {
 				return errNilMigrator
 			}
@@ -145,14 +147,14 @@ func (h *Host) migratorFor(ctx context.Context, p Plugin) (migrator Migrator, ok
 			return migrator, ok, err
 		}
 	}
-	migrator, ok = p.(Migrator)
+	migrator, ok = plugin.(Migrator)
 	return migrator, ok, nil
 }
 
 // migrationVersion returns the migration version versioner reports for the plugin id, refusing an empty one.
 func migrationVersion(ctx context.Context, id string, versioner MigrationVersioner) (string, error) {
 	var version string
-	err := safeCall(ctx, id, "migration version", func(context.Context) error {
+	err := runPluginOperation(ctx, id, "migration version", func(context.Context) error {
 		var err error
 		if version, err = versioner.MigrationVersion(); err == nil && version == "" {
 			err = errEmptyMigrationVersion
@@ -170,7 +172,7 @@ func (h *Host) Seed(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		if err := safeCall(ctx, p.ID(), "seed", seeder.Seed); err != nil {
+		if err := runPluginOperation(ctx, p.ID(), "seed", seeder.Seed); err != nil {
 			return err
 		}
 	}
@@ -211,57 +213,56 @@ func (h *Host) Stop(ctx context.Context) error {
 func (h *Host) stopDownFrom(ctx context.Context, index int) error {
 	var errs []error
 	for i := index; i >= 0; i-- {
-		if err := safeCall(ctx, h.plugins[i].ID(), "stop", h.plugins[i].Stop); err != nil {
+		if err := runPluginOperation(ctx, h.plugins[i].ID(), "stop", h.plugins[i].Stop); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// safeCall runs fn, wrapping any returned error and converting any panic into an error tagged with the
-// plugin id and operation.
-func safeCall(ctx context.Context, id, operation string, fn func(context.Context) error) error {
-	return guarded(ctx, id+" "+operation, fn)
+// runPluginOperation runs call through [runWithRecover], naming the plugin id and the operation in any failure.
+func runPluginOperation(ctx context.Context, id, operation string, call func(context.Context) error) error {
+	return runWithRecover(ctx, id+" "+operation, call)
 }
 
-// guarded runs fn, wrapping any returned error and converting any panic into an error tagged with name.
-func guarded(ctx context.Context, name string, fn func(context.Context) error) (err error) {
+// runWithRecover runs call inside a recover, wrapping any error it returns and turning any panic into an error.
+func runWithRecover(ctx context.Context, name string, call func(context.Context) error) (err error) {
 	defer func() {
-		if recovered := recover(); recovered != nil {
-			err = guardedPanic{name: name, value: describe(recovered)}
+		if panicValue := recover(); panicValue != nil {
+			err = callPanic{name: name, value: anyvalue.Text(panicValue)}
 		}
 	}()
-	if err := fn(ctx); err != nil {
-		return &guardedError{name: name, text: fmt.Sprint(err), err: err}
+	if err := call(ctx); err != nil {
+		return &callError{name: name, text: fmt.Sprint(err), err: err}
 	}
 	return nil
 }
 
-// guardedError is an error [guarded] wrapped, keeping its text, read once inside the recover, apart from the name.
-type guardedError struct {
+// callError is an error [runWithRecover] wrapped, its text read once inside the recover, kept apart from the name.
+type callError struct {
 	name string
 	text string
 	err  error
 }
 
 // Error returns the text of the error with the name in front, as a log line prints it.
-func (e *guardedError) Error() string {
+func (e *callError) Error() string {
 	return "pluginkit: " + e.name + ": " + e.text
 }
 
-// Unwrap returns the error fn returned.
-func (e *guardedError) Unwrap() error {
+// Unwrap returns the error the call returned.
+func (e *callError) Unwrap() error {
 	return e.err
 }
 
-// guardedPanic is a panic [guarded] recovered, keeping the name it puts in front apart from the panic's value.
-type guardedPanic struct {
+// callPanic is a panic [runWithRecover] recovered, keeping the name it puts in front apart from the panic's value.
+type callPanic struct {
 	name  string
 	value string
 }
 
 // Error returns the text of the panic with the name in front, as a log line prints it.
-func (e guardedPanic) Error() string {
+func (e callPanic) Error() string {
 	return "pluginkit: " + e.name + " panicked: " + e.value
 }
 

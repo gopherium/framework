@@ -29,6 +29,8 @@ Releases of this module are tagged `pluginkit/vX.Y.Z`. Releases up to
 - `Schema.FormFields` describes each field for a settings form as a `FormField`, in manifest order, and a secret only as set or not set.
 - A duration `Value` keeps the text it was read from in `Text`, so `2h` stays `2h`.
 - `ScreenGate` is an optional interface whose `ShowsScreens` tells an application whether a plugin's admin menu entries and screens show for the caller in the context.
+- `plugintest.LifecycleFindings` checks the promises of the plugin contract from a plugin's own tests, each check on a new plugin within a time limit the application passes, and answers one `Finding` per broken promise with its rule, problem and fix.
+- `wire.CheckID` checks one manifest's id against the reserved ids and the generated wiring, as `Load` does.
 - The module needs Go 1.27.4.
 
 ## 0.12.0 - 2026-11-07

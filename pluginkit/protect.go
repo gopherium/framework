@@ -5,6 +5,8 @@ package pluginkit
 import (
 	"context"
 	"net/http"
+
+	"github.com/gopherium/framework/pluginkit/internal/anyvalue"
 )
 
 // RouteSettings are what every plugin's routes are protected under, one value an application reuses for each plugin.
@@ -20,22 +22,23 @@ type RouteSettings struct {
 // Protect serves the handler of plugin id behind settings.Wrap and its public paths without it, recovering each panic.
 func Protect(id string, handler http.Handler, publicPaths []string, settings RouteSettings) http.Handler {
 	checkRouteSettings(id, settings)
-	public := make(map[string]struct{}, len(publicPaths))
+	publicPathSet := make(map[string]struct{}, len(publicPaths))
 	for _, path := range publicPaths {
-		public[path] = struct{}{}
+		publicPathSet[path] = struct{}{}
 	}
-	plugin := &recovered{id: id, handler: handler, settings: settings}
-	protected := settings.Wrap(plugin)
-	if isNil(protected) {
+	recoveryHandler := &panicRecoveryHandler{id: id, handler: handler, settings: settings}
+	middlewareHandler := settings.Wrap(recoveryHandler)
+	if anyvalue.IsNil(middlewareHandler) {
 		panic("pluginkit: Protect: RouteSettings.Wrap answered no handler")
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := public[r.URL.Path]; ok {
-			plugin.ServeHTTP(w, r)
+		if _, ok := publicPathSet[r.URL.Path]; ok {
+			recoveryHandler.ServeHTTP(w, r)
 			return
 		}
-		outer := &routeWriter{ResponseWriter: w, http1: r.ProtoMajor == 1}
-		protected.ServeHTTP(outer, r.WithContext(context.WithValue(r.Context(), middlewareWriter{}, outer)))
+		outerWriter := &routeWriter{ResponseWriter: w, http1: r.ProtoMajor == 1}
+		writerContext := context.WithValue(r.Context(), middlewareWriter{}, outerWriter)
+		middlewareHandler.ServeHTTP(outerWriter, r.WithContext(writerContext))
 	})
 }
 
@@ -46,7 +49,7 @@ func checkRouteSettings(id string, settings RouteSettings) {
 		panic("pluginkit: Protect: the plugin id is empty")
 	case settings.Wrap == nil:
 		panic("pluginkit: Protect: RouteSettings.Wrap is nil")
-	case isNil(settings.Answer):
+	case anyvalue.IsNil(settings.Answer):
 		panic("pluginkit: Protect: RouteSettings.Answer is nil")
 	case settings.Report == nil:
 		panic("pluginkit: Protect: RouteSettings.Report is nil")

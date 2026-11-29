@@ -16,7 +16,7 @@ type Boot struct {
 // NewBoot reads every record of store once.
 func NewBoot(ctx context.Context, store PluginStore) (*Boot, error) {
 	var records map[string]PluginRecord
-	err := guarded(ctx, "read the plugin records", func(ctx context.Context) error {
+	err := runWithRecover(ctx, "read the plugin records", func(ctx context.Context) error {
 		var readErr error
 		records, readErr = store.Records(ctx)
 		return readErr
@@ -79,14 +79,14 @@ func (b *Boot) admit(ctx context.Context, id string) (bool, error) {
 
 // Pause pauses the plugin the failure names, recording its step and its reason apart.
 func (b *Boot) Pause(ctx context.Context, failure Failure) error {
-	return guarded(ctx, "pause "+failure.ID, func(ctx context.Context) error {
+	return runWithRecover(ctx, "pause "+failure.ID, func(ctx context.Context) error {
 		return b.store.Pause(ctx, failure.ID, failure.Step, failure.Reason)
 	})
 }
 
 // activate marks the plugin id active and clears its step and its error.
 func (b *Boot) activate(ctx context.Context, id string) error {
-	return guarded(ctx, "activate "+id, func(ctx context.Context) error { return b.store.Activate(ctx, id) })
+	return runWithRecover(ctx, "activate "+id, func(ctx context.Context) error { return b.store.Activate(ctx, id) })
 }
 
 // Started pauses each plugin that failed to migrate or start, and activates each paused plugin that started.

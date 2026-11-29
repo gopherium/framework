@@ -10,6 +10,8 @@ import (
 	"runtime/debug"
 	"sync/atomic"
 	"time"
+
+	"github.com/gopherium/framework/pluginkit/internal/anyvalue"
 )
 
 // HookSettings are the values a hook runs under, each one required.
@@ -178,24 +180,24 @@ func (h *Hook[C]) Stats() HookStats {
 // fire runs one firing, counting an overrun, charged to the slowest plugin when timed plugins ran over together.
 func (h *Hook[C]) fire(ctx context.Context, call func(context.Context, C) error) {
 	h.firings.Add(1)
-	began := time.Now()
-	ctx, cancel := context.WithDeadline(ctx, began.Add(h.settings.Budget))
+	firingStart := time.Now()
+	ctx, cancel := context.WithDeadline(ctx, firingStart.Add(h.settings.Budget))
 	defer cancel()
-	timed, slowest := h.takeTimedFiring(), -1
-	if timed {
-		slowest = h.callTimed(ctx, call)
+	isTimed, slowestIndex := h.takeTimedFiring(), -1
+	if isTimed {
+		slowestIndex = h.slowestPluginIndex(ctx, call)
 	} else {
 		for i, plugin := range h.plugins {
-			h.report(i, run(ctx, plugin, call))
+			h.report(i, outcomeOf(ctx, plugin, call))
 		}
 	}
-	if time.Since(began) <= h.settings.Budget {
+	if time.Since(firingStart) <= h.settings.Budget {
 		return
 	}
 	h.overruns.Add(1)
-	if slowest >= 0 {
-		h.counters[slowest].overruns.Add(1)
-	} else if timed {
+	if slowestIndex >= 0 {
+		h.counters[slowestIndex].overruns.Add(1)
+	} else if isTimed {
 		h.uncharged.Add(1)
 	}
 	h.timed.Store(int64(h.settings.TimedFirings))
@@ -214,25 +216,25 @@ func (h *Hook[C]) takeTimedFiring() bool {
 	}
 }
 
-// callTimed calls and times every plugin in order, returning the slowest, or -1 when together they kept the budget.
-func (h *Hook[C]) callTimed(ctx context.Context, call func(context.Context, C) error) int {
-	slowest, longest, total := 0, time.Duration(0), time.Duration(0)
+// slowestPluginIndex calls and times every plugin in order, returning the slowest one's index, or -1 within the budget.
+func (h *Hook[C]) slowestPluginIndex(ctx context.Context, call func(context.Context, C) error) int {
+	slowestIndex, longestDuration, totalDuration := 0, time.Duration(0), time.Duration(0)
 	for i, plugin := range h.plugins {
-		began := time.Now()
-		out := run(ctx, plugin, call)
-		took := time.Since(began)
-		total += took
+		callStart := time.Now()
+		callOutcome := outcomeOf(ctx, plugin, call)
+		callDuration := time.Since(callStart)
+		totalDuration += callDuration
 		h.counters[i].timedCalls.Add(1)
-		h.counters[i].timedTime.Add(int64(took))
-		if took > longest {
-			slowest, longest = i, took
+		h.counters[i].timedTime.Add(int64(callDuration))
+		if callDuration > longestDuration {
+			slowestIndex, longestDuration = i, callDuration
 		}
-		h.reportTime.Add(int64(h.report(i, out)))
+		h.reportTime.Add(int64(h.report(i, callOutcome)))
 	}
-	if total <= h.settings.Budget {
+	if totalDuration <= h.settings.Budget {
 		return -1
 	}
-	return slowest
+	return slowestIndex
 }
 
 // report counts and reports what went wrong in one call of plugin i, if anything did, returning the time Report took.
@@ -277,27 +279,17 @@ type outcome struct {
 	ended bool
 }
 
-// run calls one plugin inside a recover, answering nil when the call succeeded, else what went wrong.
-func run[C any](ctx context.Context, plugin C, call func(context.Context, C) error) (out *outcome) {
+// outcomeOf calls one plugin inside a recover and returns what went wrong, or nil when the call returned nil.
+func outcomeOf[C any](ctx context.Context, plugin C, call func(context.Context, C) error) (callOutcome *outcome) {
 	defer func() {
-		if recovered := recover(); recovered != nil {
-			out = &outcome{panicked: true, stack: string(debug.Stack()), text: describe(recovered)}
+		if panicValue := recover(); panicValue != nil {
+			callOutcome = &outcome{panicked: true, stack: string(debug.Stack()), text: anyvalue.Text(panicValue)}
 		}
 	}()
 	if err := call(ctx, plugin); err != nil {
-		return &outcome{err: err, text: describe(err), ended: ctx.Err() != nil && errors.Is(err, ctx.Err())}
+		return &outcome{err: err, text: anyvalue.Text(err), ended: ctx.Err() != nil && errors.Is(err, ctx.Err())}
 	}
 	return nil
-}
-
-// describe returns v as fmt prints it, or its type when printing it panics.
-func describe(v any) (text string) {
-	defer func() {
-		if recover() != nil {
-			text = fmt.Sprintf("%T whose text panicked", v)
-		}
-	}()
-	return fmt.Sprint(v)
 }
 
 // pluginError is a plugin's error with the plugin and the hook named before its text.
