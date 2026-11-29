@@ -21,4 +21,6 @@ const (
 	RuleStopWithoutStart = "stop-without-start"
 	// RuleStartStopAgain is the rule that Start, Stop, Start and Stop each return nil within the step budget.
 	RuleStartStopAgain = "start-stop-again"
+	// RuleStopTwice is the rule that a second Stop after one Start returns nil within the step budget.
+	RuleStopTwice = "stop-twice"
 )

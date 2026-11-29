@@ -40,7 +40,12 @@ const (
 	secondStartName = "the second Start"
 	// secondStopName is the name the checks give the Stop after the second Start.
 	secondStopName = "the second Stop"
+	// secondOfTwoStopsName is the name the checks give a second Stop after one Start.
+	secondOfTwoStopsName = "the second of two Stops"
 )
+
+// stopNames are the names the checks give each Stop, by the count of Starts before it, then the count of Stops since.
+var stopNames = [][]string{{stopBeforeStartName}, {firstStopName, secondOfTwoStopsName}, {secondStopName}}
 
 // fault is how one call of a fake plugin breaks its promise, its zero value a call that keeps it.
 type fault struct {
@@ -180,8 +185,9 @@ type fakePlugin struct {
 	factory    *fakePluginFactory
 	depsNumber int
 
-	mu         sync.Mutex
-	startCount int
+	mu                  sync.Mutex
+	startCount          int
+	stopCountSinceStart int
 }
 
 // ID returns the id the factory's plugins call themselves, once its fault is applied.
@@ -200,19 +206,22 @@ func (p *fakePlugin) Stop(ctx context.Context) error {
 	return p.answerLifecycleCall(ctx, p.stopName())
 }
 
-// startName returns the name the checks give this plugin's next Start, counting it.
+// startName returns the name the checks give this plugin's next Start, counting it with no Stop since.
 func (p *fakePlugin) startName() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.startCount++
+	p.stopCountSinceStart = 0
 	return [...]string{1: firstStartName, 2: secondStartName}[p.startCount]
 }
 
-// stopName returns the name the checks give a Stop of this plugin after its Starts so far.
+// stopName returns the name the checks give this plugin's next Stop after its Starts and Stops so far, counting it.
 func (p *fakePlugin) stopName() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return [...]string{stopBeforeStartName, firstStopName, secondStopName}[p.startCount]
+	name := stopNames[p.startCount][p.stopCountSinceStart]
+	p.stopCountSinceStart++
+	return name
 }
 
 // answerLifecycleCall records the Start or Stop named name and its context, then answers the error of its fault.
@@ -367,6 +376,11 @@ func startStopAgainFinding(problem string) plugintest.Finding {
 		"Let Start open again what Stop released, and let each call return by the time its context ends.")
 }
 
+// stopTwiceFinding returns the stop-twice finding with problem.
+func stopTwiceFinding(problem string) plugintest.Finding {
+	return finding("stop-twice", problem, "Let a second Stop find nothing left to release and return nil.")
+}
+
 // wantFindings checks that got holds exactly want, in order.
 func wantFindings(t *testing.T, got, want []plugintest.Finding) {
 	t.Helper()
@@ -383,15 +397,27 @@ func wantCalls(t *testing.T, factory *fakePluginFactory, want []string) {
 	}
 }
 
-// everyCall is each call the checks make of plugins that keep every promise, in order.
-var everyCall = []string{
+// callsBeforeStartStopAgain is each call the checks before start-stop-again make of plugins that keep every promise.
+var callsBeforeStartStopAgain = []string{
 	"newDeps 1", "Register of deps 1",
 	"newDeps 2", "Register of deps 2", "Routes before Start of plugin 2",
 	"newDeps 3", "Register of deps 3", "PublicPaths before Start of plugin 3",
 	"newDeps 4", "Register of deps 4", "Stop before any Start of plugin 4",
+}
+
+// everyCall is each call the checks make of plugins that keep every promise, in order.
+var everyCall = slices.Concat(callsBeforeStartStopAgain, []string{
 	"newDeps 5", "Register of deps 5", "the first Start of plugin 5", "the first Stop of plugin 5",
 	"the second Start of plugin 5", "the second Stop of plugin 5",
-}
+	"newDeps 6", "Register of deps 6", "the first Start of plugin 6", "the first Stop of plugin 6",
+	"the second of two Stops of plugin 6",
+})
+
+// callsWhenEachFirstStartFails is each call the checks make of plugins whose every first Start breaks its promise.
+var callsWhenEachFirstStartFails = slices.Concat(callsBeforeStartStopAgain, []string{
+	"newDeps 5", "Register of deps 5", "the first Start of plugin 5",
+	"newDeps 6", "Register of deps 6", "the first Start of plugin 6",
+})
 
 func TestLifecycleFindingsAnswersNilForAPluginThatKeepsEveryPromise(t *testing.T) {
 	t.Parallel()
@@ -585,6 +611,12 @@ func TestLifecycleFindingsNamesABrokenPromiseOfEachStartAndStopOfTheRunUnderItsR
 	wantOneFindingForEachCase(t, cases)
 }
 
+func TestLifecycleFindingsNamesABrokenPromiseOfASecondStopAfterOneStartUnderItsRule(t *testing.T) {
+	t.Parallel()
+
+	wantOneFindingForEachCase(t, failureCases(secondOfTwoStopsName, stopTwiceFinding))
+}
+
 func TestLifecycleFindingsGivesNoHandlerForARoutesThatAnswersANilFunctionMapSliceOrChannel(t *testing.T) {
 	t.Parallel()
 
@@ -627,11 +659,14 @@ func TestLifecycleFindingsRunsEachCheckOnAPluginOfItsOwnFromDepsOfItsOwn(t *test
 			func(factory *fakePluginFactory) {
 				factory.faults[firstStopName] = fault{err: errors.New("already closed")}
 			},
-			everyCall[:len(everyCall)-2],
+			slices.Concat(callsBeforeStartStopAgain, []string{
+				"newDeps 5", "Register of deps 5", "the first Start of plugin 5", "the first Stop of plugin 5",
+				"newDeps 6", "Register of deps 6", "the first Start of plugin 6", "the first Stop of plugin 6",
+			}),
 		},
 		"a plugin whose first Start panics": {
 			func(factory *fakePluginFactory) { factory.faults[firstStartName] = fault{panicValue: "boom"} },
-			everyCall[:len(everyCall)-3],
+			callsWhenEachFirstStartFails,
 		},
 	}
 	for name, tc := range tests {
@@ -657,6 +692,7 @@ func TestLifecycleFindingsKeepsOneBrokenPromiseFromHidingAnother(t *testing.T) {
 		factory.faults[publicPathsName] = fault{panicValue: "boom"}
 		factory.faults[stopBeforeStartName] = fault{err: errors.New("nothing to close")}
 		factory.faults[secondStartName] = fault{err: errors.New("already started")}
+		factory.faults[secondOfTwoStopsName] = fault{err: errors.New("already closed")}
 
 		findings := factory.lifecycleFindings()
 
@@ -665,6 +701,7 @@ func TestLifecycleFindingsKeepsOneBrokenPromiseFromHidingAnother(t *testing.T) {
 			routesFinding("PublicPaths before Start panicked: boom"),
 			stopWithoutStartFinding("Stop before any Start answered the error: nothing to close"),
 			startStopAgainFinding("the second Start answered the error: already started"),
+			stopTwiceFinding("the second of two Stops answered the error: already closed"),
 		})
 	})
 }
@@ -679,14 +716,14 @@ func TestLifecycleFindingsCutsACallThatNeverReturnsAtTheStepBudgetAndRunsTheLate
 
 		findings := factory.lifecycleFindings()
 
-		if waitTime := time.Since(callTime); waitTime != 2*stepBudget {
-			t.Errorf("the checks took %v, want two step budgets of %v", waitTime, stepBudget)
+		if waitTime := time.Since(callTime); waitTime != 3*stepBudget {
+			t.Errorf("the checks took %v, want three step budgets of %v", waitTime, stepBudget)
 		}
 		wantFindings(t, findings, []plugintest.Finding{
 			routesFinding("Routes before Start did not return within 50ms"),
 			startStopAgainFinding("the first Start did not return within 50ms"),
 		})
-		wantCalls(t, factory, everyCall[:len(everyCall)-3])
+		wantCalls(t, factory, callsWhenEachFirstStartFails)
 	})
 }
 
@@ -720,8 +757,8 @@ func TestLifecycleFindingsNeverBlocksACallThatReturnsAfterItsCheckEnded(t *testi
 		wantFindings(t, findings, []plugintest.Finding{
 			startStopAgainFinding("the first Start did not return within 50ms"),
 		})
-		wantCalls(t, factory,
-			append(slices.Clone(everyCall[:len(everyCall)-3]), "the first Start returned after the release"))
+		wantCalls(t, factory, append(slices.Clone(callsWhenEachFirstStartFails),
+			"the first Start returned after the release", "the first Start returned after the release"))
 	})
 }
 
@@ -744,6 +781,7 @@ func TestLifecycleFindingsHandsEachStartAndStopAContextOfItsOwnThatEndsAtTheStep
 		}
 		if want := []string{
 			stopBeforeStartName, firstStartName, firstStopName, secondStartName, secondStopName,
+			firstStartName, firstStopName, secondOfTwoStopsName,
 		}; !slices.Equal(names, want) {
 			t.Errorf("calls with a context = %q, want %q", names, want)
 		}

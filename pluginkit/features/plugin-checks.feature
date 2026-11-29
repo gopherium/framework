@@ -4,12 +4,13 @@ Feature: Checking the promises a plugin makes to its host from its own tests
   holds a plugin to the promises of the plugin contract: Register answers
   a plugin with its manifest's id within the time limit, Routes and
   PublicPaths answer before Start runs, Stop works on a plugin that never
-  started, and Start runs again after Stop. Each check registers a new
-  plugin from new dependencies, so one broken promise does not hide
-  another, and a call that never returns is cut at the time limit. Each
-  finding names its rule, the problem and the fix. An application can
-  also check one manifest's id against the ids it reserves and the names
-  the generated wiring uses.
+  started, Start runs again after Stop, and Stop runs again after Stop.
+  Each check registers a new plugin from new dependencies, so one broken
+  promise does not hide another, and a call that never returns is cut at
+  the time limit. A Start or a Stop that fails before a second Stop is
+  named once, under start-stop-again. Each finding names its rule, the
+  problem and the fix. An application can also check one manifest's id
+  against the ids it reserves and the names the generated wiring uses.
 
   Scenario: A plugin that keeps every promise gives no finding
     Given the plugin "events" keeps every promise
@@ -44,31 +45,36 @@ Feature: Checking the promises a plugin makes to its host from its own tests
     And its fix reads: <fix>
 
     Examples:
-      | fault                                                                  | rule                | problem                                                    | fix                                                                                                     |
-      | answers no handler from Routes                                         | routes-before-start | Routes before Start answered no handler                    | Build the handler and the paths in Register, so Routes and PublicPaths answer whether or not Start ran. |
-      | panics with "boom" in Routes                                           | routes-before-start | Routes before Start panicked: boom                         | Build the handler and the paths in Register, so Routes and PublicPaths answer whether or not Start ran. |
-      | never returns from Routes                                              | routes-before-start | Routes before Start did not return within 200ms            | Build the handler and the paths in Register, so Routes and PublicPaths answer whether or not Start ran. |
-      | panics with "boom" in PublicPaths                                      | routes-before-start | PublicPaths before Start panicked: boom                    | Build the handler and the paths in Register, so Routes and PublicPaths answer whether or not Start ran. |
-      | answers the error "nothing to close" from Stop before any Start        | stop-without-start  | Stop before any Start answered the error: nothing to close | Let Stop release only what Start opened, and return nil when Start never ran.                           |
-      | panics with "boom" in Stop before any Start                            | stop-without-start  | Stop before any Start panicked: boom                       | Let Stop release only what Start opened, and return nil when Start never ran.                           |
-      | never returns from Stop before any Start                               | stop-without-start  | Stop before any Start did not return within 200ms          | Let Stop release only what Start opened, and return nil when Start never ran.                           |
-      | answers the error "no route table" from the first Start                | start-stop-again    | the first Start answered the error: no route table         | Let Start open again what Stop released, and let each call return by the time its context ends.         |
-      | never returns from the first Start                                     | start-stop-again    | the first Start did not return within 200ms                | Let Start open again what Stop released, and let each call return by the time its context ends.         |
-      | answers the error "already closed" from the Stop after the first Start | start-stop-again    | the first Stop answered the error: already closed          | Let Start open again what Stop released, and let each call return by the time its context ends.         |
-      | answers the error "already started" from the second Start              | start-stop-again    | the second Start answered the error: already started       | Let Start open again what Stop released, and let each call return by the time its context ends.         |
-      | panics with "boom" in the second Start                                 | start-stop-again    | the second Start panicked: boom                            | Let Start open again what Stop released, and let each call return by the time its context ends.         |
-      | panics with "boom" in the Stop after the second Start                  | start-stop-again    | the second Stop panicked: boom                             | Let Start open again what Stop released, and let each call return by the time its context ends.         |
+      | fault                                                                         | rule                | problem                                                    | fix                                                                                                     |
+      | answers no handler from Routes                                                | routes-before-start | Routes before Start answered no handler                    | Build the handler and the paths in Register, so Routes and PublicPaths answer whether or not Start ran. |
+      | panics with "boom" in Routes                                                  | routes-before-start | Routes before Start panicked: boom                         | Build the handler and the paths in Register, so Routes and PublicPaths answer whether or not Start ran. |
+      | never returns from Routes                                                     | routes-before-start | Routes before Start did not return within 200ms            | Build the handler and the paths in Register, so Routes and PublicPaths answer whether or not Start ran. |
+      | panics with "boom" in PublicPaths                                             | routes-before-start | PublicPaths before Start panicked: boom                    | Build the handler and the paths in Register, so Routes and PublicPaths answer whether or not Start ran. |
+      | answers the error "nothing to close" from Stop before any Start               | stop-without-start  | Stop before any Start answered the error: nothing to close | Let Stop release only what Start opened, and return nil when Start never ran.                           |
+      | panics with "boom" in Stop before any Start                                   | stop-without-start  | Stop before any Start panicked: boom                       | Let Stop release only what Start opened, and return nil when Start never ran.                           |
+      | never returns from Stop before any Start                                      | stop-without-start  | Stop before any Start did not return within 200ms          | Let Stop release only what Start opened, and return nil when Start never ran.                           |
+      | answers the error "no route table" from the first Start                       | start-stop-again    | the first Start answered the error: no route table         | Let Start open again what Stop released, and let each call return by the time its context ends.         |
+      | never returns from the first Start                                            | start-stop-again    | the first Start did not return within 200ms                | Let Start open again what Stop released, and let each call return by the time its context ends.         |
+      | answers the error "already closed" from the Stop after the first Start        | start-stop-again    | the first Stop answered the error: already closed          | Let Start open again what Stop released, and let each call return by the time its context ends.         |
+      | answers the error "already started" from the second Start                     | start-stop-again    | the second Start answered the error: already started       | Let Start open again what Stop released, and let each call return by the time its context ends.         |
+      | panics with "boom" in the second Start                                        | start-stop-again    | the second Start panicked: boom                            | Let Start open again what Stop released, and let each call return by the time its context ends.         |
+      | panics with "boom" in the Stop after the second Start                         | start-stop-again    | the second Stop panicked: boom                             | Let Start open again what Stop released, and let each call return by the time its context ends.         |
+      | answers the error "already closed" from the second Stop after the first Start | stop-twice          | the second of two Stops answered the error: already closed | Let a second Stop find nothing left to release and return nil.                                          |
+      | panics with "boom" in the second Stop after the first Start                   | stop-twice          | the second of two Stops panicked: boom                     | Let a second Stop find nothing left to release and return nil.                                          |
+      | never returns from the second Stop after the first Start                      | stop-twice          | the second of two Stops did not return within 200ms        | Let a second Stop find nothing left to release and return nil.                                          |
 
   Scenario: Each check registers a new plugin, so one broken promise does not hide another
     Given the plugin "events" answers no handler from Routes
     And the plugin "events" answers the error "nothing to close" from Stop before any Start
     And the plugin "events" answers the error "already started" from the second Start
+    And the plugin "events" answers the error "already closed" from the second Stop after the first Start
     When the application checks the lifecycle of "events" with a time limit of 200ms
     Then the check gives these findings, in this order:
       | rule                | problem                                                    |
       | routes-before-start | Routes before Start answered no handler                    |
       | stop-without-start  | Stop before any Start answered the error: nothing to close |
       | start-stop-again    | the second Start answered the error: already started       |
+      | stop-twice          | the second of two Stops answered the error: already closed |
     And every Register of "events" received dependencies built for it alone
 
   Scenario: A call that never returns is cut at the time limit and the later checks still run

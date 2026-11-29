@@ -21,7 +21,7 @@ import (
 
 // errorCallsPattern matches the words a step names each call of the fake plugin by that can answer an error.
 const errorCallsPattern = `Register|Stop before any Start|the first Start|the Stop after the first Start|` +
-	`the second Start|the Stop after the second Start`
+	`the second Start|the Stop after the second Start|the second Stop after the first Start`
 
 // callsPattern matches the words a step names each call of the fake plugin by.
 const callsPattern = `Routes|PublicPaths|` + errorCallsPattern
@@ -29,13 +29,17 @@ const callsPattern = `Routes|PublicPaths|` + errorCallsPattern
 // startCallNames names each Start of a fake plugin by the count of Starts before it.
 var startCallNames = []string{"the first Start", "the second Start"}
 
-// stopCallNames names each Stop of a fake plugin by the count of Starts before it.
-var stopCallNames = []string{
-	"Stop before any Start", "the Stop after the first Start", "the Stop after the second Start",
+// stopCallNames names each Stop of a fake plugin by the count of Starts before it, then the count of Stops since.
+var stopCallNames = [][]string{
+	{"Stop before any Start"},
+	{"the Stop after the first Start", "the second Stop after the first Start"},
+	{"the Stop after the second Start"},
 }
 
 // firstCallOfEachCheck names the first call each check makes of the plugin it registers, none for the register check.
-var firstCallOfEachCheck = []string{"", "Routes", "PublicPaths", "Stop before any Start", "the first Start"}
+var firstCallOfEachCheck = []string{
+	"", "Routes", "PublicPaths", "Stop before any Start", "the first Start", "the first Start",
+}
 
 // fakeDeps is what a plugin checks scenario lends each Register: the count of dependencies built, this one included.
 type fakeDeps struct{ buildNumber int }
@@ -72,10 +76,11 @@ type pluginChecksWorld struct {
 
 // fakePlugin is the plugin each Register of a plugin checks scenario builds, whose calls run the scenario's faults.
 type fakePlugin struct {
-	world      *pluginChecksWorld
-	id         string
-	startCount int
-	firstCall  string
+	world               *pluginChecksWorld
+	id                  string
+	startCount          int
+	stopCountSinceStart int
+	firstCall           string
 	// routesLock is the lock Routes and PublicPaths take, and nil when the scenario gives the plugin none.
 	routesLock chan struct{}
 }
@@ -108,20 +113,23 @@ func (p *fakePlugin) noteFirstCall(call string) {
 	p.firstCall = cmp.Or(p.firstCall, call)
 }
 
-// startCallName counts one more Start of the plugin and returns the words naming it.
+// startCallName counts one more Start of the plugin, with no Stop since, and returns the words naming it.
 func (p *fakePlugin) startCallName() string {
 	p.world.mu.Lock()
 	defer p.world.mu.Unlock()
 	name := startCallNames[p.startCount]
 	p.startCount++
+	p.stopCountSinceStart = 0
 	return name
 }
 
-// stopCallName returns the words naming a Stop of the plugin after the Starts it ran.
+// stopCallName counts one more Stop of the plugin and returns the words naming it after the Starts and Stops it ran.
 func (p *fakePlugin) stopCallName() string {
 	p.world.mu.Lock()
 	defer p.world.mu.Unlock()
-	return stopCallNames[p.startCount]
+	name := stopCallNames[p.startCount][p.stopCountSinceStart]
+	p.stopCountSinceStart++
+	return name
 }
 
 // fakePluginWithRoutes is a fake plugin with routes and public paths.

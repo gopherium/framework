@@ -27,12 +27,14 @@ const (
 	// fixStartStopAgain is the fix of a Start or a Stop that broke its promise in the Start, Stop, Start, Stop run.
 	fixStartStopAgain = "Let Start open again what Stop released, " +
 		"and let each call return by the time its context ends."
+	// fixStopTwice is the fix of a second Stop that broke its promise after one Start.
+	fixStopTwice = "Let a second Stop find nothing left to release and return nil."
 )
 
 // checks are the checks of the plugin contract in order, each run on a new plugin whose Register kept its promises.
 var checks = []func(plugin pluginkit.Plugin, stepBudget time.Duration) []Finding{
 	noFindingsPastRegister, routesBeforeStartFindings, publicPathsBeforeStartFindings, stopWithoutStartFindings,
-	startStopAgainFindings,
+	startStopAgainFindings, stopTwiceFindings,
 }
 
 // LifecycleFindings registers a new plugin from newDeps for each check and returns each promise the plugin breaks.
@@ -158,12 +160,30 @@ func startStopAgainFindings(plugin pluginkit.Plugin, stepBudget time.Duration) [
 		{name: "the second Start", method: plugin.Start},
 		{name: "the second Stop", method: plugin.Stop},
 	}
+	return findingsOf(RuleStartStopAgain, fixStartStopAgain, firstProblemOf(calls, stepBudget))
+}
+
+// stopTwiceFindings returns the finding of a second Stop that fails after a Start and a Stop that kept their promises.
+func stopTwiceFindings(plugin pluginkit.Plugin, stepBudget time.Duration) []Finding {
+	callsBeforeSecondStop := []lifecycleCall{
+		{name: "the first Start", method: plugin.Start},
+		{name: "the first Stop", method: plugin.Stop},
+	}
+	if firstProblemOf(callsBeforeSecondStop, stepBudget) != "" {
+		return nil
+	}
+	secondStop := lifecycleCall{name: "the second of two Stops", method: plugin.Stop}
+	return findingsOf(RuleStopTwice, fixStopTwice, secondStop.problem(stepBudget))
+}
+
+// firstProblemOf makes calls in order until one breaks its promise, and returns that promise, or "" when none breaks.
+func firstProblemOf(calls []lifecycleCall, stepBudget time.Duration) string {
 	for _, call := range calls {
 		if problem := call.problem(stepBudget); problem != "" {
-			return findingsOf(RuleStartStopAgain, fixStartStopAgain, problem)
+			return problem
 		}
 	}
-	return nil
+	return ""
 }
 
 // lifecycleCall is one Start or Stop a check makes, with the name its problem gives it.
