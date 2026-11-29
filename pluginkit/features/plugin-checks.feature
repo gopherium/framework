@@ -80,6 +80,14 @@ Feature: Checking the promises a plugin makes to its host from its own tests
       | routes-before-start | Routes before Start did not return within 200ms      |
       | start-stop-again    | the second Start answered the error: already started |
 
+  Scenario: A Routes that never returns does not hold up the check of PublicPaths
+    Given the plugin "events" guards Routes and PublicPaths with one lock
+    And the plugin "events" never returns from Routes
+    When the application checks the lifecycle of "events" with a time limit of 200ms
+    Then the check gives these findings, in this order:
+      | rule                | problem                                         |
+      | routes-before-start | Routes before Start did not return within 200ms |
+
   Scenario: Start and Stop each get a context that ends at the time limit
     Given the plugin "events" keeps every promise
     When the application checks the lifecycle of "events" with a time limit of 200ms

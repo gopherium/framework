@@ -31,7 +31,8 @@ const (
 
 // checks are the checks of the plugin contract in order, each run on a new plugin whose Register kept its promises.
 var checks = []func(plugin pluginkit.Plugin, stepBudget time.Duration) []Finding{
-	noFindingsPastRegister, routesBeforeStartFindings, stopWithoutStartFindings, startStopAgainFindings,
+	noFindingsPastRegister, routesBeforeStartFindings, publicPathsBeforeStartFindings, stopWithoutStartFindings,
+	startStopAgainFindings,
 }
 
 // LifecycleFindings registers a new plugin from newDeps for each check and returns each promise the plugin breaks.
@@ -104,16 +105,22 @@ func noFindingsPastRegister(pluginkit.Plugin, time.Duration) []Finding {
 	return nil
 }
 
-// routesBeforeStartFindings returns a finding for each of Routes and PublicPaths that breaks its promise before Start.
+// routesBeforeStartFindings returns the finding of a Routes that breaks its promise before Start.
 func routesBeforeStartFindings(plugin pluginkit.Plugin, stepBudget time.Duration) []Finding {
-	var routesProblem, publicPathsProblem string
-	if provider, ok := plugin.(pluginkit.RouteProvider); ok {
-		routesProblem = routesBeforeStartProblem(provider, stepBudget)
+	provider, ok := plugin.(pluginkit.RouteProvider)
+	if !ok {
+		return nil
 	}
-	if provider, ok := plugin.(pluginkit.PublicPathProvider); ok {
-		publicPathsProblem = publicPathsBeforeStartProblem(provider, stepBudget)
+	return findingsOf(RuleRoutesBeforeStart, fixRoutesBeforeStart, routesBeforeStartProblem(provider, stepBudget))
+}
+
+// publicPathsBeforeStartFindings returns the finding of a PublicPaths that breaks its promise before Start.
+func publicPathsBeforeStartFindings(plugin pluginkit.Plugin, stepBudget time.Duration) []Finding {
+	provider, ok := plugin.(pluginkit.PublicPathProvider)
+	if !ok {
+		return nil
 	}
-	return findingsOf(RuleRoutesBeforeStart, fixRoutesBeforeStart, routesProblem, publicPathsProblem)
+	return findingsOf(RuleRoutesBeforeStart, fixRoutesBeforeStart, publicPathsBeforeStartProblem(provider, stepBudget))
 }
 
 // routesBeforeStartProblem calls Routes before any Start and returns the promise it broke, or "".

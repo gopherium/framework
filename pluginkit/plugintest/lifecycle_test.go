@@ -279,6 +279,28 @@ func (p handlerPlugin) Routes() http.Handler {
 	return p.handler
 }
 
+// routesLockPlugin is a plugin held by value whose Routes holds the lock PublicPaths takes until the release.
+type routesLockPlugin struct {
+	valuePlugin
+	routesLock chan struct{}
+	release    <-chan struct{}
+}
+
+// Routes takes the routes lock and holds it until the release, then answers a handler.
+func (p routesLockPlugin) Routes() http.Handler {
+	p.routesLock <- struct{}{}
+	<-p.release
+	<-p.routesLock
+	return http.NotFoundHandler()
+}
+
+// PublicPaths waits for the routes lock, then answers one path.
+func (p routesLockPlugin) PublicPaths() []string {
+	p.routesLock <- struct{}{}
+	<-p.routesLock
+	return []string{"/feed.xml"}
+}
+
 // mapHandler is a handler whose type is a map.
 type mapHandler map[string]string
 
@@ -364,10 +386,11 @@ func wantCalls(t *testing.T, factory *fakePluginFactory, want []string) {
 // everyCall is each call the checks make of plugins that keep every promise, in order.
 var everyCall = []string{
 	"newDeps 1", "Register of deps 1",
-	"newDeps 2", "Register of deps 2", "Routes before Start of plugin 2", "PublicPaths before Start of plugin 2",
-	"newDeps 3", "Register of deps 3", "Stop before any Start of plugin 3",
-	"newDeps 4", "Register of deps 4", "the first Start of plugin 4", "the first Stop of plugin 4",
-	"the second Start of plugin 4", "the second Stop of plugin 4",
+	"newDeps 2", "Register of deps 2", "Routes before Start of plugin 2",
+	"newDeps 3", "Register of deps 3", "PublicPaths before Start of plugin 3",
+	"newDeps 4", "Register of deps 4", "Stop before any Start of plugin 4",
+	"newDeps 5", "Register of deps 5", "the first Start of plugin 5", "the first Stop of plugin 5",
+	"the second Start of plugin 5", "the second Stop of plugin 5",
 }
 
 func TestLifecycleFindingsAnswersNilForAPluginThatKeepsEveryPromise(t *testing.T) {
@@ -667,6 +690,23 @@ func TestLifecycleFindingsCutsACallThatNeverReturnsAtTheStepBudgetAndRunsTheLate
 	})
 }
 
+func TestLifecycleFindingsChecksPublicPathsOnAPluginOfItsOwnWhileARoutesThatNeverReturnsHoldsItsLock(t *testing.T) {
+	t.Parallel()
+
+	runWithFakePluginFactory(t, func(t *testing.T, factory *fakePluginFactory) {
+		registration := pluginkit.Registration[fakeDeps, routesLockPlugin]{
+			ID: "events",
+			Register: func(fakeDeps) (routesLockPlugin, error) {
+				return routesLockPlugin{routesLock: make(chan struct{}, 1), release: factory.release}, nil
+			},
+		}
+
+		findings := plugintest.LifecycleFindings(registration, factory.newDeps, stepBudget)
+
+		wantFindings(t, findings, []plugintest.Finding{routesFinding("Routes before Start did not return within 50ms")})
+	})
+}
+
 func TestLifecycleFindingsNeverBlocksACallThatReturnsAfterItsCheckEnded(t *testing.T) {
 	t.Parallel()
 
@@ -750,7 +790,7 @@ func TestLifecycleFindingsEndsAtARegisterThatBreaksAPromiseForALaterCheck(t *tes
 			routesFinding("Routes before Start answered no handler"),
 			registerFailureFinding("Register answered the error: no database"),
 		})
-		wantCalls(t, factory, everyCall[:7])
+		wantCalls(t, factory, everyCall[:6])
 	})
 }
 

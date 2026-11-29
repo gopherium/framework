@@ -35,7 +35,7 @@ var stopCallNames = []string{
 }
 
 // firstCallOfEachCheck names the first call each check makes of the plugin it registers, none for the register check.
-var firstCallOfEachCheck = []string{"", "Routes", "Stop before any Start", "the first Start"}
+var firstCallOfEachCheck = []string{"", "Routes", "PublicPaths", "Stop before any Start", "the first Start"}
 
 // fakeDeps is what a plugin checks scenario lends each Register: the count of dependencies built, this one included.
 type fakeDeps struct{ buildNumber int }
@@ -55,6 +55,7 @@ type pluginChecksWorld struct {
 	pluginID         string
 	claimedID        string
 	hasRoutes        bool
+	hasRoutesLock    bool
 	answersNoPlugin  bool
 	answersNoHandler bool
 	faults           map[string]func()
@@ -75,6 +76,8 @@ type fakePlugin struct {
 	id         string
 	startCount int
 	firstCall  string
+	// routesLock is the lock Routes and PublicPaths take, and nil when the scenario gives the plugin none.
+	routesLock chan struct{}
 }
 
 // ID returns the id the plugin calls itself.
@@ -124,18 +127,31 @@ func (p *fakePlugin) stopCallName() string {
 // fakePluginWithRoutes is a fake plugin with routes and public paths.
 type fakePluginWithRoutes struct{ *fakePlugin }
 
-// Routes runs the scenario's fault for Routes, then answers a handler, or none when the scenario says so.
+// Routes runs the scenario's fault for Routes under the routes lock, then answers a handler, or none when told to.
 func (p fakePluginWithRoutes) Routes() http.Handler {
+	releaseLock := p.takeRoutesLock()
+	defer releaseLock()
 	p.noteFirstCall("Routes")
 	p.world.runFault("Routes")
 	return p.world.routesHandler()
 }
 
-// PublicPaths runs the scenario's fault for PublicPaths, then answers one public path.
+// PublicPaths runs the scenario's fault for PublicPaths under the routes lock, then answers one public path.
 func (p fakePluginWithRoutes) PublicPaths() []string {
+	releaseLock := p.takeRoutesLock()
+	defer releaseLock()
 	p.noteFirstCall("PublicPaths")
 	p.world.runFault("PublicPaths")
 	return []string{"/health"}
+}
+
+// takeRoutesLock waits for the routes lock and takes it, when the plugin has one, and returns the release of it.
+func (p *fakePlugin) takeRoutesLock() (releaseLock func()) {
+	if p.routesLock == nil {
+		return func() {}
+	}
+	p.routesLock <- struct{}{}
+	return func() { <-p.routesLock }
 }
 
 // recordCall notes that the Start or Stop method ran now with ctx, and when ctx ends.
@@ -194,6 +210,9 @@ func (w *pluginChecksWorld) newPlugin() pluginkit.Plugin {
 		return nil
 	}
 	plugin := &fakePlugin{world: w, id: cmp.Or(w.claimedID, w.pluginID)}
+	if w.hasRoutesLock {
+		plugin.routesLock = make(chan struct{}, 1)
+	}
 	w.plugins = append(w.plugins, plugin)
 	if !w.hasRoutes {
 		return plugin
@@ -219,6 +238,12 @@ func (w *pluginChecksWorld) keepEveryPromise(id string) {
 func (w *pluginChecksWorld) leaveOutRoutes(id string) {
 	w.pluginID = id
 	w.hasRoutes = false
+}
+
+// addRoutesLock names the fake plugin id and has its Routes and PublicPaths each take one lock the plugin holds.
+func (w *pluginChecksWorld) addRoutesLock(id string) {
+	w.pluginID = id
+	w.hasRoutesLock = true
 }
 
 // answerError names the fake plugin id and has the call these words name answer an error with text.
@@ -423,6 +448,7 @@ func (w *pluginChecksWorld) endScenario(ctx context.Context, _ *godog.Scenario, 
 func givenPluginChecks(sc *godog.ScenarioContext, w *pluginChecksWorld) {
 	sc.Step(`^the plugin "([^"]*)" keeps every promise$`, w.keepEveryPromise)
 	sc.Step(`^the plugin "([^"]*)" has no routes and no public paths$`, w.leaveOutRoutes)
+	sc.Step(`^the plugin "([^"]*)" guards Routes and PublicPaths with one lock$`, w.addRoutesLock)
 	sc.Step(`^the plugin "([^"]*)" answers the error "([^"]*)" from (`+errorCallsPattern+`)$`, w.answerError)
 	sc.Step(`^the plugin "([^"]*)" panics with "([^"]*)" in (`+callsPattern+`)$`, w.panicIn)
 	sc.Step(`^the plugin "([^"]*)" never returns from (`+callsPattern+`)$`, w.blockCall)
