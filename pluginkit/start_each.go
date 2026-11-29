@@ -66,43 +66,43 @@ func (h *Host) StartEach(ctx context.Context) (StartOutcome, error) {
 	return outcome, nil
 }
 
-// migrateUnlessEnded migrates p while ctx lasts, answering a [Failure] whose Err is nil when nothing failed.
-func (h *Host) migrateUnlessEnded(ctx context.Context, p Plugin, versions map[string]string) Failure {
-	if err := safeCall(ctx, p.ID(), string(StepMigrate), context.Context.Err); err != nil {
-		return failureOf(p.ID(), StepMigrate, err)
+// migrateUnlessEnded migrates plugin while ctx lasts, answering a [Failure] whose Err is nil when nothing failed.
+func (h *Host) migrateUnlessEnded(ctx context.Context, plugin Plugin, versions map[string]string) Failure {
+	if err := runPluginOperation(ctx, plugin.ID(), string(StepMigrate), context.Context.Err); err != nil {
+		return failureOf(plugin.ID(), StepMigrate, err)
 	}
-	step, err := h.migrateUnlessCurrent(ctx, p, versions)
-	return failureOf(p.ID(), step, err)
+	step, err := h.migrateUnlessCurrent(ctx, plugin, versions)
+	return failureOf(plugin.ID(), step, err)
 }
 
-// startAfter lists what p's migration did when it failed, then starts p unless that failure rules it out.
-func (o *StartOutcome) startAfter(ctx context.Context, p Plugin, migration Failure) {
+// startAfter lists what plugin's migration did when it failed, then starts plugin unless that failure rules it out.
+func (o *StartOutcome) startAfter(ctx context.Context, plugin Plugin, migration Failure) {
 	if migration.Err != nil {
 		o.Failed = append(o.Failed, migration)
 	}
 	if migration.Err != nil && migration.Step != StepRecord {
 		return
 	}
-	began := time.Now()
-	err := safeCall(ctx, p.ID(), string(StepStart), context.Context.Err)
+	startTime := time.Now()
+	err := runPluginOperation(ctx, plugin.ID(), string(StepStart), context.Context.Err)
 	if err == nil {
-		err = safeCall(ctx, p.ID(), string(StepStart), p.Start)
+		err = runPluginOperation(ctx, plugin.ID(), string(StepStart), plugin.Start)
 	}
 	if err != nil {
-		o.Failed = append(o.Failed, failureOf(p.ID(), StepStart, err))
+		o.Failed = append(o.Failed, failureOf(plugin.ID(), StepStart, err))
 		return
 	}
-	o.Started = append(o.Started, StartedPlugin{ID: p.ID(), Took: time.Since(began)})
+	o.Started = append(o.Started, StartedPlugin{ID: plugin.ID(), Took: time.Since(startTime)})
 }
 
-// failureOf returns the failure of the plugin id at step, its reason the text [guarded] read, calling no plugin code.
+// failureOf returns the failure of the plugin id at step, its reason read by [runWithRecover], calling no plugin code.
 func failureOf(id string, step Step, err error) Failure {
 	failure := Failure{ID: id, Step: step, Err: err}
-	switch guardedErr := err.(type) {
-	case guardedPanic:
-		failure.Panicked, failure.Reason = true, "panicked: "+guardedErr.value
-	case *guardedError:
-		failure.Reason = guardedErr.text
+	switch runError := err.(type) {
+	case callPanic:
+		failure.Panicked, failure.Reason = true, "panicked: "+runError.value
+	case *callError:
+		failure.Reason = runError.text
 	}
 	return failure
 }

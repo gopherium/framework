@@ -27,8 +27,8 @@ type RouteFailure struct {
 	Stack string
 }
 
-// recovered serves one plugin's handler, reporting each panic of it and answering it while nothing went out.
-type recovered struct {
+// panicRecoveryHandler serves one plugin's handler, reporting each panic of it and answering it while nothing went out.
+type panicRecoveryHandler struct {
 	id       string
 	handler  http.Handler
 	settings RouteSettings
@@ -38,7 +38,7 @@ type recovered struct {
 type middlewareWriter struct{}
 
 // ServeHTTP serves the plugin's handler through a writer that notes whether the plugin's answer began.
-func (h *recovered) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (h *panicRecoveryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writer := &routeWriter{ResponseWriter: w, http1: r.ProtoMajor == 1}
 	defer h.finish(writer, w.Header().Clone(), r)
 	h.handler.ServeHTTP(writer, r)
@@ -51,23 +51,24 @@ func begunBefore(r *http.Request) bool {
 }
 
 // finish recovers a panic of the plugin's handler, reports it, then answers it or cuts the answer the plugin began.
-func (h *recovered) finish(writer *routeWriter, header http.Header, r *http.Request) {
-	caught := recover()
-	if caught == nil {
+func (h *panicRecoveryHandler) finish(writer *routeWriter, header http.Header, r *http.Request) {
+	panicValue := recover()
+	if panicValue == nil {
 		return
 	}
 	if writer.hijacked != nil {
 		_ = writer.hijacked.Close()
 	}
-	if caught == http.ErrAbortHandler {
-		panic(caught)
+	if panicValue == http.ErrAbortHandler {
+		panic(panicValue)
 	}
-	begun := writer.begun.Load() || begunBefore(r)
+	hasAnswerBegun := writer.begun.Load() || begunBefore(r)
 	h.settings.Report(RouteFailure{
-		ID: h.id, Method: r.Method, Path: r.URL.Path, Answered: !begun,
-		Err: panicError("pluginkit: " + h.id + " route panicked: " + anyvalue.Text(caught)), Stack: string(debug.Stack()),
+		ID: h.id, Method: r.Method, Path: r.URL.Path, Answered: !hasAnswerBegun,
+		Err:   panicError("pluginkit: " + h.id + " route panicked: " + anyvalue.Text(panicValue)),
+		Stack: string(debug.Stack()),
 	})
-	if begun {
+	if hasAnswerBegun {
 		panic(http.ErrAbortHandler)
 	}
 	clear(writer.Header())

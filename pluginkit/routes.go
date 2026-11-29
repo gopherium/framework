@@ -25,7 +25,7 @@ func RoutesEach[P interface{ ID() string }](plugins []P) RoutesOutcome {
 	outcome := RoutesOutcome{Routes: map[string]http.Handler{}, PublicPaths: map[string][]string{}}
 	for _, plugin := range plugins {
 		id := plugin.ID()
-		err := guarded(context.Background(), id+" "+string(StepRoutes), func(context.Context) error {
+		err := runWithRecover(context.Background(), id+" "+string(StepRoutes), func(context.Context) error {
 			return outcome.read(id, plugin)
 		})
 		if err != nil {
