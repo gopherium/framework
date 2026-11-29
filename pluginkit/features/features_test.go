@@ -77,3 +77,7 @@ func TestSettingsChanges(t *testing.T) {
 func TestScreenGate(t *testing.T) {
 	runFeature(t, "screen-gate.feature", initializeScreenGate(t))
 }
+
+func TestPluginChecks(t *testing.T) {
+	runFeature(t, "plugin-checks.feature", initializePluginChecks())
+}
