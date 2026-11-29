@@ -23,15 +23,36 @@ type callOutcome[T any] struct {
 func outcomeOf[T any](name string, stepBudget time.Duration, call func(context.Context) (T, error)) callOutcome[T] {
 	ctx, cancel := context.WithTimeout(context.Background(), stepBudget)
 	defer cancel()
+	overBudgetOutcome := callOutcome[T]{
+		problem: name + " did not return within " + stepBudget.String(), isOverBudget: true,
+	}
 	outcomes := make(chan callOutcome[T], 1)
 	go func() {
-		outcomes <- outcomeWithRecover(ctx, name, call)
+		outcomes <- outcomeAtReturn(ctx, outcomeWithRecover(ctx, name, call), overBudgetOutcome)
 	}()
 	select {
 	case outcome := <-outcomes:
 		return outcome
 	case <-ctx.Done():
-		return callOutcome[T]{problem: name + " did not return within " + stepBudget.String(), isOverBudget: true}
+		return outcomeAtDeadline(outcomes, overBudgetOutcome)
+	}
+}
+
+// outcomeAtReturn returns outcome, or overBudgetOutcome when ctx ended before the call that gave outcome returned.
+func outcomeAtReturn[T any](ctx context.Context, outcome, overBudgetOutcome callOutcome[T]) callOutcome[T] {
+	if ctx.Err() != nil {
+		return overBudgetOutcome
+	}
+	return outcome
+}
+
+// outcomeAtDeadline returns the outcome the call already sent on outcomes, or overBudgetOutcome when it sent none.
+func outcomeAtDeadline[T any](outcomes <-chan callOutcome[T], overBudgetOutcome callOutcome[T]) callOutcome[T] {
+	select {
+	case outcome := <-outcomes:
+		return outcome
+	default:
+		return overBudgetOutcome
 	}
 }
 

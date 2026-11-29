@@ -91,6 +91,79 @@ func TestOutcomeOfNamesTheErrorOrThePanicThatEndedACall(t *testing.T) {
 	}
 }
 
+func TestOutcomeOfCutsACallThatReturnsOnlyOnceItsContextEnds(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		outcome := outcomeOf("the first Start", testBudget, func(ctx context.Context) (int, error) {
+			<-ctx.Done()
+			return 42, nil
+		})
+
+		if outcome != firstStartOverBudgetOutcome {
+			t.Errorf("outcome = %+v, want %+v", outcome, firstStartOverBudgetOutcome)
+		}
+	})
+}
+
+// firstStartOverBudgetOutcome is the outcome of a first Start that did not return within testBudget.
+var firstStartOverBudgetOutcome = callOutcome[int]{
+	problem: "the first Start did not return within 50ms", isOverBudget: true,
+}
+
+func TestOutcomeAtReturnAnswersTheOutcomeOfACallBeforeItsContextEndedElseOverBudget(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		hasContextEnded bool
+		want            callOutcome[int]
+	}{
+		"a call that returned before its context ended": {false, callOutcome[int]{answer: 42}},
+		"a call that returned after its context ended":  {true, firstStartOverBudgetOutcome},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.hasContextEnded {
+				cancel()
+			}
+
+			if outcome := outcomeAtReturn(ctx, callOutcome[int]{answer: 42}, firstStartOverBudgetOutcome); outcome != tc.want {
+				t.Errorf("outcome = %+v, want %+v", outcome, tc.want)
+			}
+		})
+	}
+}
+
+func TestOutcomeAtDeadlineAnswersTheOutcomeACallSentElseOverBudget(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		sentOutcomes []callOutcome[int]
+		want         callOutcome[int]
+	}{
+		"a call that sent its outcome": {[]callOutcome[int]{{answer: 42}}, callOutcome[int]{answer: 42}},
+		"a call that sent nothing":     {nil, firstStartOverBudgetOutcome},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			outcomes := make(chan callOutcome[int], 1)
+			for _, sentOutcome := range tc.sentOutcomes {
+				outcomes <- sentOutcome
+			}
+
+			if outcome := outcomeAtDeadline(outcomes, firstStartOverBudgetOutcome); outcome != tc.want {
+				t.Errorf("outcome = %+v, want %+v", outcome, tc.want)
+			}
+		})
+	}
+}
+
 func TestOutcomeOfCutsACallThatDoesNotReturnWithinTheStepBudget(t *testing.T) {
 	t.Parallel()
 
