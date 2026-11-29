@@ -750,7 +750,27 @@ func TestRunRefusesAnIDTheApplicationReserves(t *testing.T) {
 	}
 }
 
-func TestRefuseReservedCoversEveryNameAnAliasCannotTake(t *testing.T) {
+// backendManifest returns the manifest of a plugin with the id and only a backend.
+func backendManifest(id string) Manifest {
+	return Manifest{ID: id, Backend: "example.com/myapp/plugins/" + id}
+}
+
+// frontendManifest returns the manifest of a plugin with the id and only a frontend.
+func frontendManifest(id string) Manifest {
+	return Manifest{ID: id, Frontend: "@myapp/plugin-" + id}
+}
+
+// backendAndFrontendManifest returns the manifest of a plugin with the id, a backend and a frontend.
+func backendAndFrontendManifest(id string) Manifest {
+	m := backendManifest(id)
+	m.Frontend = frontendManifest(id).Frontend
+	return m
+}
+
+// reservedIDs are the ids the application reserves in the CheckID tests.
+var reservedIDs = []string{"core", "admin", "main"}
+
+func TestCheckIDCoversEveryNameAnAliasCannotTake(t *testing.T) {
 	t.Parallel()
 
 	goNames := []string{
@@ -768,18 +788,69 @@ func TestRefuseReservedCoversEveryNameAnAliasCannotTake(t *testing.T) {
 		"eval", "arguments", "plugins",
 	}
 	for _, id := range goNames {
-		want := `id "` + id + `" collides with the generated Go wiring`
-		if err := refuseReserved(manifest{ID: id, Backend: "example.com/myapp/plugins/" + id}, nil); err == nil ||
-			err.Error() != want {
-			t.Errorf("refuseReserved(backend %s) = %v, want %q", id, err, want)
-		}
+		assertErrorText(t, CheckID(backendManifest(id), nil), `id "`+id+`" collides with the generated Go wiring`)
 	}
 	for _, id := range tsNames {
-		want := `id "` + id + `" collides with the generated TypeScript wiring`
-		if err := refuseReserved(manifest{ID: id, Frontend: "@myapp/plugin-" + id}, nil); err == nil ||
-			err.Error() != want {
-			t.Errorf("refuseReserved(frontend %s) = %v, want %q", id, err, want)
-		}
+		assertErrorText(t, CheckID(frontendManifest(id), nil),
+			`id "`+id+`" collides with the generated TypeScript wiring`)
+	}
+}
+
+func TestCheckIDRejectsAnIDTheApplicationReservesOrItsWiringUses(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		m    Manifest
+		want string
+	}{
+		"a reserved id with a backend": {
+			m: backendManifest("core"), want: `id "core" is reserved`,
+		},
+		"a reserved id with only a frontend": {
+			m: frontendManifest("admin"), want: `id "admin" is reserved`,
+		},
+		"a reserved id the Go wiring also uses": {
+			m: backendManifest("main"), want: `id "main" is reserved`,
+		},
+		"a Go keyword with a backend": {
+			m: backendManifest("func"), want: `id "func" collides with the generated Go wiring`,
+		},
+		"a name the Go wiring uses, with a backend": {
+			m: backendManifest("fmt"), want: `id "fmt" collides with the generated Go wiring`,
+		},
+		"a name both wirings use, with a backend and a frontend": {
+			m: backendAndFrontendManifest("import"), want: `id "import" collides with the generated Go wiring`,
+		},
+		"a name the TypeScript wiring uses, with only a frontend": {
+			m: frontendManifest("class"), want: `id "class" collides with the generated TypeScript wiring`,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assertErrorText(t, CheckID(tc.m, reservedIDs), tc.want)
+		})
+	}
+}
+
+func TestCheckIDPassesAnIDNeitherReservedNorUsedByItsWiring(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]Manifest{
+		"a Go keyword with only a frontend":                      frontendManifest("func"),
+		"a name the Go wiring uses, with only a frontend":        frontendManifest("fmt"),
+		"a name the TypeScript wiring uses, with only a backend": backendManifest("class"),
+		"an id no list holds, with a backend and a frontend":     backendAndFrontendManifest("events"),
+	}
+	for name, m := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if err := CheckID(m, reservedIDs); err != nil {
+				t.Errorf("CheckID(%+v) = %v, want nil", m, err)
+			}
+		})
 	}
 }
 

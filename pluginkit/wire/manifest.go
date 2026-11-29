@@ -280,7 +280,7 @@ func checkShape(m manifest) error {
 	)
 }
 
-// Read reads one plugin's manifest from the plugin's own file system, leaving the folder match and refused ids to Load.
+// Read reads one plugin's manifest from its file system, leaving the folder match to Load and the id check to CheckID.
 func Read(plugin fs.FS) (Manifest, error) {
 	data, err := fs.ReadFile(plugin, "plugin.json")
 	if err != nil {

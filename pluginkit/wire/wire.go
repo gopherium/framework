@@ -119,12 +119,17 @@ var tsOwned = map[string]bool{
 	"arguments": true, "plugins": true,
 }
 
-// refuseReserved rejects an id the application reserves or an import alias of the generated wiring cannot take.
-func refuseReserved(m manifest, reserved []string) error {
+// collidesWithGoWiring reports whether id is a Go keyword or a name the generated Go wiring uses.
+func collidesWithGoWiring(id string) bool {
+	return token.IsKeyword(id) || goOwned[id]
+}
+
+// CheckID rejects an id the application reserves or one an import alias of the generated wiring cannot take.
+func CheckID(m Manifest, reserved []string) error {
 	switch {
 	case slices.Contains(reserved, m.ID):
 		return fmt.Errorf("id %q is reserved", m.ID)
-	case m.Backend != "" && (token.IsKeyword(m.ID) || goOwned[m.ID]):
+	case m.Backend != "" && collidesWithGoWiring(m.ID):
 		return fmt.Errorf("id %q collides with the generated Go wiring", m.ID)
 	case m.Frontend != "" && tsOwned[m.ID]:
 		return fmt.Errorf("id %q collides with the generated TypeScript wiring", m.ID)
@@ -145,7 +150,7 @@ func loadRoots(dir string, roots, reserved []string) ([]manifest, error) {
 			if previous, ok := seen[m.ID]; ok {
 				return nil, fmt.Errorf("pluginwire: plugin %s appears under %s and %s", m.ID, previous, pluginRoot)
 			}
-			if err := refuseReserved(m, reserved); err != nil {
+			if err := CheckID(Manifest(m), reserved); err != nil {
 				return nil, fmt.Errorf("pluginwire: %s: %w", filepath.Join(dir, pluginRoot, m.ID, "plugin.json"), err)
 			}
 			seen[m.ID] = pluginRoot
