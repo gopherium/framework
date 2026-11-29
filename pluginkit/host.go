@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/gopherium/framework/pluginkit/internal/anyvalue"
 )
 
 var (
@@ -228,7 +230,7 @@ func safeCall(ctx context.Context, id, operation string, fn func(context.Context
 func guarded(ctx context.Context, name string, fn func(context.Context) error) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			err = guardedPanic{name: name, value: describe(recovered)}
+			err = guardedPanic{name: name, value: anyvalue.Text(recovered)}
 		}
 	}()
 	if err := fn(ctx); err != nil {

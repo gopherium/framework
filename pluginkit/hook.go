@@ -10,6 +10,8 @@ import (
 	"runtime/debug"
 	"sync/atomic"
 	"time"
+
+	"github.com/gopherium/framework/pluginkit/internal/anyvalue"
 )
 
 // HookSettings are the values a hook runs under, each one required.
@@ -281,23 +283,13 @@ type outcome struct {
 func run[C any](ctx context.Context, plugin C, call func(context.Context, C) error) (out *outcome) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			out = &outcome{panicked: true, stack: string(debug.Stack()), text: describe(recovered)}
+			out = &outcome{panicked: true, stack: string(debug.Stack()), text: anyvalue.Text(recovered)}
 		}
 	}()
 	if err := call(ctx, plugin); err != nil {
-		return &outcome{err: err, text: describe(err), ended: ctx.Err() != nil && errors.Is(err, ctx.Err())}
+		return &outcome{err: err, text: anyvalue.Text(err), ended: ctx.Err() != nil && errors.Is(err, ctx.Err())}
 	}
 	return nil
-}
-
-// describe returns v as fmt prints it, or its type when printing it panics.
-func describe(v any) (text string) {
-	defer func() {
-		if recover() != nil {
-			text = fmt.Sprintf("%T whose text panicked", v)
-		}
-	}()
-	return fmt.Sprint(v)
 }
 
 // pluginError is a plugin's error with the plugin and the hook named before its text.

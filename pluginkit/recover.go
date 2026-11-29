@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"runtime/debug"
 	"sync/atomic"
+
+	"github.com/gopherium/framework/pluginkit/internal/anyvalue"
 )
 
 // RouteFailure is one panic of one plugin's handler while it served one request.
@@ -63,7 +65,7 @@ func (h *recovered) finish(writer *routeWriter, header http.Header, r *http.Requ
 	begun := writer.begun.Load() || begunBefore(r)
 	h.settings.Report(RouteFailure{
 		ID: h.id, Method: r.Method, Path: r.URL.Path, Answered: !begun,
-		Err: panicError("pluginkit: " + h.id + " route panicked: " + describe(caught)), Stack: string(debug.Stack()),
+		Err: panicError("pluginkit: " + h.id + " route panicked: " + anyvalue.Text(caught)), Stack: string(debug.Stack()),
 	})
 	if begun {
 		panic(http.ErrAbortHandler)

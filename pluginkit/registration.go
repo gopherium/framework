@@ -6,7 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
+
+	"github.com/gopherium/framework/pluginkit/internal/anyvalue"
 )
 
 // errNoPlugin is the failure of a Register that answered neither a plugin nor an error.
@@ -48,7 +49,7 @@ func register[D any, P interface{ ID() string }](entry Registration[D, P], deps 
 		if registerErr != nil {
 			return registerErr
 		}
-		if isNil(plugin) {
+		if anyvalue.IsNil(plugin) {
 			return errNoPlugin
 		}
 		if id := plugin.ID(); id != entry.ID {
@@ -57,17 +58,4 @@ func register[D any, P interface{ ID() string }](entry Registration[D, P], deps 
 		return nil
 	})
 	return plugin, err
-}
-
-// isNil reports whether plugin holds nothing: a nil interface, pointer, map, slice, channel or function.
-func isNil(plugin any) bool {
-	value := reflect.ValueOf(plugin)
-	switch value.Kind() {
-	case reflect.Invalid:
-		return true
-	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func:
-		return value.IsNil()
-	default:
-		return false
-	}
 }

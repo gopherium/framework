@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+
+	"github.com/gopherium/framework/pluginkit/internal/anyvalue"
 )
 
 // errNoHandler is the failure of a Routes that answered no handler.
@@ -39,7 +41,7 @@ func RoutesEach[P interface{ ID() string }](plugins []P) RoutesOutcome {
 func (o *RoutesOutcome) read(id string, plugin any) error {
 	if provider, ok := plugin.(RouteProvider); ok {
 		handler := provider.Routes()
-		if isNil(handler) {
+		if anyvalue.IsNil(handler) {
 			return errNoHandler
 		}
 		o.Routes[id] = handler

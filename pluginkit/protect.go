@@ -5,6 +5,8 @@ package pluginkit
 import (
 	"context"
 	"net/http"
+
+	"github.com/gopherium/framework/pluginkit/internal/anyvalue"
 )
 
 // RouteSettings are what every plugin's routes are protected under, one value an application reuses for each plugin.
@@ -26,7 +28,7 @@ func Protect(id string, handler http.Handler, publicPaths []string, settings Rou
 	}
 	plugin := &recovered{id: id, handler: handler, settings: settings}
 	protected := settings.Wrap(plugin)
-	if isNil(protected) {
+	if anyvalue.IsNil(protected) {
 		panic("pluginkit: Protect: RouteSettings.Wrap answered no handler")
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +48,7 @@ func checkRouteSettings(id string, settings RouteSettings) {
 		panic("pluginkit: Protect: the plugin id is empty")
 	case settings.Wrap == nil:
 		panic("pluginkit: Protect: RouteSettings.Wrap is nil")
-	case isNil(settings.Answer):
+	case anyvalue.IsNil(settings.Answer):
 		panic("pluginkit: Protect: RouteSettings.Answer is nil")
 	case settings.Report == nil:
 		panic("pluginkit: Protect: RouteSettings.Report is nil")
