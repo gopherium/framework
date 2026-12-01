@@ -8,7 +8,7 @@ v0.x, minor releases may contain breaking changes.
 
 Releases of this module are tagged `dbkit/sqlite/vX.Y.Z`.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-01
 
 ### Added
 
@@ -27,8 +27,8 @@ Releases of this module are tagged `dbkit/sqlite/vX.Y.Z`.
 - A trigger abort whose message holds more than "FOREIGN KEY constraint failed" no longer matches `dbkit.ErrForeignKey`.
 - **Breaking.** `NewSnapshotter` takes `SnapshotOptions`. Pass `sqlite.SnapshotOptions{}` for no margin and the live file's mode.
 - **Breaking.** A snapshot fails with `ErrNoSpace` before it writes the copy when the target folder has less free space than the used pages of the database plus `SnapshotOptions.Margin`.
-- **Breaking.** `Snapshot` refuses a target folder on a network file system, or on Linux a FUSE one, before it takes the lock, so a missing folder now fails at that read unless the snapshot runs as root.
-- **Breaking.** `Open` and `Snapshot` also refuse IBRIX, StorNext, Oracle ACFS and the VMware shared folders of the old vmhgfs kernel module on Linux, and every file system macOS does not mark local.
+- **Breaking.** `Snapshot` rejects a target folder on a network file system, or on Linux a FUSE one, before it takes the lock, so a missing folder now fails at that read unless the snapshot runs as root.
+- **Breaking.** `Open` and `Snapshot` also reject IBRIX, StorNext, Oracle ACFS and the VMware shared folders of the old vmhgfs kernel module on Linux, and every file system macOS does not mark local.
 - A snapshot whose folder cannot move a file without replacing one fails with an error that names the folder and says to write snapshots to a local folder.
 - The error of a target that already exists reads "dbkit: the snapshot target already exists: " and the target.
 - The error of a copy in place whose folder failed to sync reads "dbkit: the snapshot is in place but its folder failed to sync: ", then the target and the cause.
@@ -124,6 +124,7 @@ Releases of this module are tagged `dbkit/sqlite/vX.Y.Z`.
 - `NewTemplate` closes its handle and removes its folder when migrate fails, panics or stops its goroutine.
 - `Faults.Pass`, which stops failing a statement chosen with `FailStatement`.
 
+[0.5.0]: https://github.com/gopherium/framework/releases/tag/dbkit%2Fsqlite%2Fv0.5.0
 [0.4.0]: https://github.com/gopherium/framework/releases/tag/dbkit%2Fsqlite%2Fv0.4.0
 [0.3.0]: https://github.com/gopherium/framework/releases/tag/dbkit%2Fsqlite%2Fv0.3.0
 [0.2.0]: https://github.com/gopherium/framework/releases/tag/dbkit%2Fsqlite%2Fv0.2.0
