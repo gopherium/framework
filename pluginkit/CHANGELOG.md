@@ -5,24 +5,10 @@ Releases of this module are tagged `pluginkit/vX.Y.Z`. Releases up to
 
 ## Unreleased
 
-- `PluginStore`, with `Records`, `Activate` and `Pause`, is an application's record of each plugin's state: not installed, inactive, active or paused, with the step a paused plugin failed at and its own error kept apart. A store keeps any step word as written.
-- `NewBoot`, `Register`, `Boot.Pause` and `Boot.Started` carry one boot from the records to the start: a plugin seen for the first time is recorded active, inactive and not installed plugins are never registered, a plugin that fails to register, migrate or start is paused at that step with its own error, and a paused plugin that starts again is active with no step and no error. `Boot.Pause` takes a `Failure`, so an application pauses a plugin at a step of its own.
-- `StepRoles` names the step where an application declares a plugin's roles, so every application pauses a plugin's roles at one word.
-- `Failure.Reason` is the plugin's own error with nothing in front, and a recovered panic reads `panicked: <value>`. `Failure.Err` keeps the whole text, so log lines read as before.
-- A boot whose context ends pauses nothing, and a store read or write that fails is returned to the application.
-- `pluginstoretest.Run` checks any `PluginStore` against the contract, and `pluginstoretest.NewMemory` is a store in memory that keeps it.
-- `Installed` lists one `InstalledPlugin` per installed plugin, with the JSON names `id`, `name`, `description`, `version`, `status`, `paused_step`, `paused_reason` and `has_settings`, sorted by name without regard to case, then by id. It leaves out a plugin the records hold as not installed and a record with no manifest, and lists a manifest with no record as active. The step and the reason are empty unless the plugin is paused, and `has_settings` is true when the manifest declares a setting.
-- `wire.Manifest` reads `description`, which no longer sits in `Extra`, a breaking change.
+- `InstalledPlugin` gains `HasSettings`, `has_settings` in JSON, true when the manifest declares a setting.
 - `wire.Manifest` reads `graphql` as `GraphQL`, which no longer sits in `Extra`, a breaking change.
-- `wire` rejects a manifest that spells a key it reads in another case, such as `Name`, repeats a name in one object, or holds text that is not valid UTF-8, as bytes or as an escaped surrogate with no pair, a breaking change.
-- `RegisterEach` and `Register` take only plugins with an `ID() string` method, and fail at `StepRegister` a plugin whose `ID` is not its entry's id, or a `Register` that answers no plugin, a breaking change.
-- `Protect` takes the plugin's id and a `RouteSettings`, which holds the middleware as `Wrap`, a breaking change.
-- `Protect` recovers each panic of a plugin's handler, on its public paths too. While nothing went out, `RouteSettings.Answer` answers it, else the connection is cut, and `RouteSettings.Report` receives a `RouteFailure` with the stack.
-- `RoutesEach` reads each plugin's routes and public paths inside a recover, and fails at the new `StepRoutes` a plugin whose `Routes` or `PublicPaths` panics, or whose `Routes` answers no handler.
-- `settings.Check` checks the settings a plugin declares: seven types (`text`, `count`, `flag`, `duration`, `choice`, `secret`, `lines`), each key lowercase words joined by one underscore and outside the starts the application reserves, whole-number bounds on a count only, the options of a choice, a default for a count, a duration and a choice that its type accepts, a flag default of true or false, no default for a secret, and no `of`. A plugin with settings may not hold two hyphens in a row in its id or end it with one.
-- `settings.Name` names the variable of each setting from the application's prefix, the plugin's id and the key.
-- `Schema.Resolve` takes `Sources`, the environment values by variable name and the saved values by key, and works out each value from the environment, then the saved value, then the default, setting its `Source`. A blank environment value counts as unset, for a secret too, and one its type rejects is named by its variable. A saved value its type no longer takes is reported as a `RejectedSavedValue` so the default applies, and a saved secret is never taken.
-- A secret's value is a `settings.Hidden`, which prints, logs and encodes as `set` or `not set`.
+- `Schema.Resolve` takes `Sources`, the environment values by variable name and the saved values by key, and works out each value from the environment, then the saved value, then the default, setting its `Source`. It answers each saved value its type no longer takes as a `RejectedSavedValue`, so the default applies, and never takes a saved secret, a breaking change.
+- A blank environment value counts as unset for a secret too.
 - `settings.Field` keeps the `label` and `help` a manifest declares as `Label` and `Help`.
 - `Schema.CheckChange` checks a change against the schema and the environment before it is saved, and answers its first problem as a `ChangeError` of the kind `unknown`, `locked` or `invalid`.
 - A value its type rejects is a `settings.ValueError`, whose `Reason` is `not_whole`, `below_min`, `above_max`, `not_flag`, `not_duration`, `not_positive` or `not_option`, and whose text reads as before. A saved secret is reported with the reason `environment_only`.
@@ -31,6 +17,26 @@ Releases of this module are tagged `pluginkit/vX.Y.Z`. Releases up to
 - `ScreenGate` is an optional interface whose `ShowsScreens` tells an application whether a plugin's admin menu entries and screens show for the caller in the context.
 - `plugintest.LifecycleFindings` checks the promises of the plugin contract from a plugin's own tests, each check on a new plugin within a time limit the application passes, and answers one `Finding` per broken promise with its rule, problem and fix.
 - `wire.CheckID` checks one manifest's id against the reserved ids and the generated wiring, as `Load` does.
+
+## 0.13.0 - 2026-12-01
+
+- `PluginStore`, with `Records`, `Activate` and `Pause`, is an application's record of each plugin's state: not installed, inactive, active or paused, with the step a paused plugin failed at and its own error kept apart. A store keeps any step word as written.
+- `NewBoot`, `Register`, `Boot.Pause` and `Boot.Started` carry one boot from the records to the start: a plugin seen for the first time is recorded active, inactive and not installed plugins are never registered, a plugin that fails to register, migrate or start is paused at that step with its own error, and a paused plugin that starts again is active with no step and no error. `Boot.Pause` takes a `Failure`, so an application pauses a plugin at a step of its own.
+- `StepRoles` names the step where an application declares a plugin's roles, so every application pauses a plugin's roles at one word.
+- `Failure.Reason` is the plugin's own error with nothing in front, and a recovered panic reads `panicked: <value>`. `Failure.Err` keeps the whole text, so log lines read as before.
+- A boot whose context ends pauses nothing, and a store read or write that fails is returned to the application.
+- `pluginstoretest.Run` checks any `PluginStore` against the contract, and `pluginstoretest.NewMemory` is a store in memory that keeps it.
+- `Installed` lists one `InstalledPlugin` per installed plugin, with the JSON names `id`, `name`, `description`, `version`, `status`, `paused_step` and `paused_reason`, sorted by name without regard to case, then by id. It leaves out a plugin the records hold as not installed and a record with no manifest, and lists a manifest with no record as active. The step and the reason are empty unless the plugin is paused.
+- `wire.Manifest` reads `description`, which no longer sits in `Extra`, a breaking change.
+- `wire` rejects a manifest that spells a key it reads in another case, such as `Name`, repeats a name in one object, or holds text that is not valid UTF-8, as bytes or as an escaped surrogate with no pair, a breaking change.
+- `RegisterEach` and `Register` take only plugins with an `ID() string` method, and fail at `StepRegister` a plugin whose `ID` is not its entry's id, or a `Register` that answers no plugin, a breaking change.
+- `Protect` takes the plugin's id and a `RouteSettings`, which holds the middleware as `Wrap`, a breaking change.
+- `Protect` recovers each panic of a plugin's handler, on its public paths too. While nothing went out, `RouteSettings.Answer` answers it, else the connection is cut, and `RouteSettings.Report` receives a `RouteFailure` with the stack.
+- `RoutesEach` reads each plugin's routes and public paths inside a recover, and fails at the new `StepRoutes` a plugin whose `Routes` or `PublicPaths` panics, or whose `Routes` answers no handler.
+- `settings.Check` checks the settings a plugin declares: seven types (`text`, `count`, `flag`, `duration`, `choice`, `secret`, `lines`), each key lowercase words joined by one underscore and outside the starts the application reserves, whole-number bounds on a count only, the options of a choice, a default for a count, a duration and a choice that its type accepts, a flag default of true or false, no default for a secret, and no `of`. A plugin with settings may not hold two hyphens in a row in its id or end it with one.
+- `settings.Name` names the variable of each setting from the application's prefix, the plugin's id and the key.
+- `Schema.Resolve` works out each value from the environment values the application found, then from the default. An empty value counts as unset, and a value its type rejects is named by its variable.
+- A secret's value is a `settings.Hidden`, which prints, logs and encodes as `set` or `not set`.
 - The module needs Go 1.27.4.
 
 ## 0.12.0 - 2026-11-07
