@@ -7,13 +7,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"slices"
 )
 
-// base returns the commands the engine owns in the program.
-func (r *runner) base() []Command {
+// engineCommands returns the commands the engine owns in the program.
+func (r *runner) engineCommands() []Command {
 	list := func(ctx context.Context, call Call) error {
 		return r.list(ctx, call.Stdout)
 	}
@@ -34,9 +35,24 @@ func (r *runner) base() []Command {
 		commands = append(commands, Command{Name: "migrate", Summary: "apply every schema step", Run: migrate})
 	}
 	if r.program.Seed != nil || r.program.Plugins != nil {
-		commands = append(commands, Command{Name: "seed", Summary: "store the demo data", Writes: true, Run: r.seed})
+		commands = append(commands, Command{
+			Name: "seed", Summary: "store the demo data", Flags: r.seedFlags(), Writes: true, Run: r.seed,
+		})
 	}
 	return commands
+}
+
+// allowMailRelayFlag is the name of the seed flag that stores the demo data while the mail relay setting is set.
+const allowMailRelayFlag = "allow-mail-relay"
+
+// seedFlags returns the declaration of the seed's own flags, nil for a program that names no mail relay setting.
+func (r *runner) seedFlags() func(fs *flag.FlagSet) {
+	if r.program.MailRelaySetting == "" {
+		return nil
+	}
+	return func(fs *flag.FlagSet) {
+		fs.Bool(allowMailRelayFlag, false, "store the demo data although a mail relay is set")
+	}
 }
 
 // check reads the runtime limits, runs the program's settings check, registers the plugins and answers they are valid.
@@ -87,25 +103,43 @@ func (r *runner) version(_ context.Context, call Call) error {
 
 // seed stores the demo data over a migrated schema, a dry run until -yes.
 func (r *runner) seed(ctx context.Context, call Call) error {
+	if err := r.checkMailRelayAllowed(call); err != nil {
+		return err
+	}
 	if !call.Apply {
 		_, err := io.WriteString(call.Stdout, "would store the demo data\n")
 		return err
 	}
-	loaded, err := r.migrateAll(ctx, call, call.Stderr)
+	plugins, err := r.migrateAll(ctx, call, call.Stderr)
 	if err != nil {
 		return err
 	}
-	return r.sow(ctx, call, loaded)
+	return r.storeDemoData(ctx, call, plugins)
 }
 
-// sow stores the core demo data and then every plugin's, and warns that demo data is for development only.
-func (r *runner) sow(ctx context.Context, call Call, loaded Loaded) error {
+// checkMailRelayAllowed returns the error of a seed while the mail relay setting is set and the line does not allow it.
+func (r *runner) checkMailRelayAllowed(call Call) error {
+	if !r.isMailRelaySet(call) || call.Flags[allowMailRelayFlag] == "true" {
+		return nil
+	}
+	return fmt.Errorf("seed: %s is set, pass -%s to store the demo data anyway",
+		call.Env.Key(r.program.MailRelaySetting), allowMailRelayFlag)
+}
+
+// isMailRelaySet reports whether the program names a mail relay setting and that setting holds a value.
+func (r *runner) isMailRelaySet(call Call) bool {
+	setting := r.program.MailRelaySetting
+	return setting != "" && call.Env.Value(setting) != ""
+}
+
+// storeDemoData stores the core demo data and then every plugin's, and warns that demo data is for development only.
+func (r *runner) storeDemoData(ctx context.Context, call Call, plugins Loaded) error {
 	if r.program.Seed != nil {
 		if err := r.program.Seed(ctx, call); err != nil {
 			return err
 		}
 	}
-	if err := optional(ctx, loaded.Seed); err != nil {
+	if err := optional(ctx, plugins.Seed); err != nil {
 		return err
 	}
 	r.warn("demo data is for development only, never seed a production database")
