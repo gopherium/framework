@@ -640,6 +640,121 @@ func TestSeedStoresTheDemoDataOnlyWithYes(t *testing.T) {
 	}
 }
 
+// mailRelayRejection is the line a seed answers while the mail relay setting is set and the line does not allow it.
+const mailRelayRejection = "myapp: seed: MYAPP_SMTP_HOST is set, pass -allow-mail-relay to store the demo data anyway\n"
+
+func TestSeedChecksTheMailRelaySetting(t *testing.T) {
+	t.Parallel()
+
+	seedHookOutput := "stored the demo reports\n"
+	appliedOutput := "migrated accounts\nmigrated reports\n" + demoNotice
+	appliedCalls := []string{
+		"lock " + databaseAddress, "step accounts at " + databaseAddress, "step reports at " + databaseAddress,
+		"release with the context live=true", "seed",
+	}
+	allowMailRelayArgs := []string{"-yes", "-allow-mail-relay"}
+	cases := []struct {
+		name         string
+		relaySetting string
+		relayHost    string
+		args         []string
+		code         int
+		stdout       string
+		stderr       string
+		log          []string
+	}{
+		{"a seed with -yes while the relay is set", "SMTP_HOST", "smtp.example.com", []string{"-yes"},
+			gonsole.ExitFailed, "", mailRelayRejection, nil},
+		{"a preview while the relay is set", "SMTP_HOST", "smtp.example.com", nil,
+			gonsole.ExitFailed, "", mailRelayRejection, nil},
+		{"a seed with -yes that sets -allow-mail-relay to false", "SMTP_HOST", "smtp.example.com",
+			[]string{"-yes", "-allow-mail-relay=false"}, gonsole.ExitFailed, "", mailRelayRejection, nil},
+		{"a seed with -yes that allows the relay", "SMTP_HOST", "smtp.example.com", allowMailRelayArgs,
+			gonsole.ExitDone, seedHookOutput, appliedOutput, appliedCalls},
+		{"a preview that allows the relay", "SMTP_HOST", "smtp.example.com", []string{"-allow-mail-relay"},
+			gonsole.ExitDone, "would store the demo data\n", dryRunNotice, nil},
+		{"a relay of only spaces", "SMTP_HOST", "   ", []string{"-yes"},
+			gonsole.ExitDone, seedHookOutput, appliedOutput, appliedCalls},
+		{"a seed that allows a relay that is not set", "SMTP_HOST", "", allowMailRelayArgs,
+			gonsole.ExitDone, seedHookOutput, appliedOutput, appliedCalls},
+		{"a program with no relay setting while the relay is set", "", "smtp.example.com", []string{"-yes"},
+			gonsole.ExitDone, seedHookOutput, appliedOutput, appliedCalls},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var s schema
+			p := keeper(&s)
+			p.MailRelaySetting = tc.relaySetting
+			p.Env = settings(map[string]string{"MYAPP_PRIMARY_URL": databaseAddress, "MYAPP_SMTP_HOST": tc.relayHost})
+			got := execute(t, p, append([]string{"seed"}, tc.args...)...)
+
+			if got.code != tc.code {
+				t.Errorf("code = %d, want %d", got.code, tc.code)
+			}
+			if got.stdout != tc.stdout {
+				t.Errorf("stdout = %q, want %q", got.stdout, tc.stdout)
+			}
+			if got.stderr != tc.stderr {
+				t.Errorf("stderr = %q, want %q", got.stderr, tc.stderr)
+			}
+			if !slices.Equal(s.log, tc.log) {
+				t.Errorf("calls = %q, want %q", s.log, tc.log)
+			}
+		})
+	}
+}
+
+func TestSeedWithNoMailRelaySettingIgnoresAVariableNamedOnlyByThePrefix(t *testing.T) {
+	t.Parallel()
+
+	var s schema
+	p := keeper(&s)
+	p.Env = settings(map[string]string{"MYAPP_PRIMARY_URL": databaseAddress, "MYAPP_": "smtp.example.com"})
+	got := execute(t, p, "seed", "-yes")
+
+	if got.code != gonsole.ExitDone {
+		t.Errorf("code = %d, want %d, stderr %q", got.code, gonsole.ExitDone, got.stderr)
+	}
+	if !slices.Contains(s.log, "seed") {
+		t.Errorf("calls = %q, want the seed hook among them", s.log)
+	}
+}
+
+func TestSeedHelpListsAllowMailRelayOnlyWithAMailRelaySetting(t *testing.T) {
+	t.Parallel()
+
+	seedHelpHead := "store the demo data\n\nUsage:\n  myapp seed [flags]\n\nFlags:\n"
+	yesHelpLines := "  -yes\n    \tapply the change, a dry run without it\n"
+	allowMailRelayHelpLines := "  -allow-mail-relay\n    \tstore the demo data although a mail relay is set\n"
+	cases := []struct {
+		name         string
+		relaySetting string
+		want         string
+	}{
+		{"a program with a mail relay setting", "SMTP_HOST", seedHelpHead + allowMailRelayHelpLines + yesHelpLines},
+		{"a program with no mail relay setting", "", seedHelpHead + yesHelpLines},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var s schema
+			p := keeper(&s)
+			p.MailRelaySetting = tc.relaySetting
+			got := execute(t, p, "seed", "-h")
+
+			if got.code != gonsole.ExitDone {
+				t.Errorf("code = %d, want %d", got.code, gonsole.ExitDone)
+			}
+			if got.stdout != tc.want {
+				t.Errorf("stdout = %q, want %q", got.stdout, tc.want)
+			}
+		})
+	}
+}
+
 // pluginFailures are the failures of two plugins that did not register.
 var pluginFailures = errors.Join(errors.New("plugin billing: no signing key"), errors.New("plugin mail: no relay host"))
 

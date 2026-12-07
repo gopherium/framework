@@ -16,15 +16,15 @@ func TestBaseCommandsAreTheCommandsTheRunnerOffers(t *testing.T) {
 		Migrations: []Step{{Name: "reports", Run: func(context.Context, string) error { return nil }}},
 		Seed:       func(context.Context, Call) error { return nil },
 	}}
-	var offered []string
-	for _, cmd := range r.base() {
-		offered = append(offered, cmd.Name)
+	var commandNames []string
+	for _, cmd := range r.engineCommands() {
+		commandNames = append(commandNames, cmd.Name)
 	}
-	slices.Sort(offered)
+	slices.Sort(commandNames)
 
 	want := BaseCommands()
 	slices.Sort(want)
-	if !slices.Equal(offered, want) {
-		t.Errorf("the runner offers %q, want %q", offered, want)
+	if !slices.Equal(commandNames, want) {
+		t.Errorf("the runner offers %q, want %q", commandNames, want)
 	}
 }

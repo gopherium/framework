@@ -64,6 +64,8 @@ type Program struct {
 	Env Env
 	// Database is the name of the setting that holds the database address.
 	Database string
+	// MailRelaySetting is the name of the setting that holds the mail relay, which seed rejects while it is set.
+	MailRelaySetting string
 	// Open returns a handle on the database at databaseURL without connecting, the one handle Call.DB answers.
 	Open func(ctx context.Context, databaseURL string) (*sql.DB, error)
 	// Reserved lists namespaces core keeps before any of its commands uses them.
@@ -104,7 +106,7 @@ func Main(p Program) int {
 // Run runs the command args name and returns the exit code.
 func (p Program) Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	r := &runner{program: p, handle: &handle{open: p.Open}, stdin: stdin, stdout: stdout, stderr: stderr}
-	r.commands, r.namespaces = index(slices.Concat(p.Commands, r.base()))
+	r.commands, r.namespaces = index(slices.Concat(p.Commands, r.engineCommands()))
 	a := newAudit(p)
 	a.core()
 	if err := errors.Join(a.offences...); err != nil {
