@@ -10,6 +10,10 @@ Releases of this module are tagged `gonsole/vX.Y.Z`.
 
 ## [Unreleased]
 
+### Added
+
+- `Program.MailRelaySetting`, which makes `seed` reject while that setting is set unless the line passes `-allow-mail-relay`.
+
 ### Changed
 
 - The module needs Go 1.27.4.
