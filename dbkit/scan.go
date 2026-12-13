@@ -269,6 +269,19 @@ func (s *scanner) whitespaceEnd(i int) int {
 	return i
 }
 
+// spacesAndCommentsEnd returns the index after the run of spaces, line comments and block comments that starts at i.
+func (s *scanner) spacesAndCommentsEnd(i int) int {
+	i = s.whitespaceEnd(i)
+	for s.byteIs(i, '/') && s.byteIs(i+1, '*') {
+		end := s.commentEnd(i + 2)
+		if end < 0 {
+			return len(s.query)
+		}
+		i = s.whitespaceEnd(end)
+	}
+	return i
+}
+
 // quoted reads a string or quoted identifier closed by delim, where a doubled delim stays inside.
 func (s *scanner) quoted(delim byte) {
 	if delim == '\'' && s.isBackslashEscapePass {

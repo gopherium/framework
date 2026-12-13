@@ -87,10 +87,7 @@ func (s *scanner) followsStartOrPrepare() bool {
 
 // namesPreparedStatement reports whether AS or a parenthesis comes next, so the last word names a prepared statement.
 func (s *scanner) namesPreparedStatement() bool {
-	tokenStart := s.pos
-	for tokenStart < len(s.query) && isSpaceByte(s.query[tokenStart]) {
-		tokenStart++
-	}
+	tokenStart := s.spacesAndCommentsEnd(s.pos)
 	return s.byteIs(tokenStart, '(') || isKeyword(s.query[tokenStart:s.identEnd(tokenStart)], "AS")
 }
 
