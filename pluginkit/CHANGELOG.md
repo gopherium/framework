@@ -5,6 +5,7 @@ Releases of this module are tagged `pluginkit/vX.Y.Z`. Releases up to
 
 ## Unreleased
 
+- The module needs Go 1.27.5.
 - `InstalledPlugin` gains `HasSettings`, `has_settings` in JSON, true when the manifest declares a setting.
 - `wire.Manifest` reads `graphql` as `GraphQL`, which no longer sits in `Extra`, a breaking change.
 - `Schema.Resolve` takes `Sources`, the environment values by variable name and the saved values by key, and works out each value from the environment, then the saved value, then the default, setting its `Source`. It answers each saved value its type no longer takes as a `RejectedSavedValue`, so the default applies, and never takes a saved secret, a breaking change.

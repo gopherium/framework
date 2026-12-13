@@ -26,4 +26,4 @@ Releases of this module are tagged `gospa/vX.Y.Z`.
 - A file that cannot seek is read only as far as the answer needs, and gets the whole file when asked for several ranges.
 - Types come from GoSPA's own table, `application/octet-stream` for an extension it does not know, and every file and page carries `X-Content-Type-Options: nosniff`.
 - `AppOptions.NotFound` and `FilesOptions.NotFound` replace the plain not found answer.
-- Requires `golang.org/x/net` v0.63.0.
+- Requires `golang.org/x/net` v0.64.0, which fixes GO-2026-7052.
