@@ -160,7 +160,7 @@ func (s *Share) admit(ctx context.Context, kind Kind, inTx bool, query string) (
 	if queryScan.placeholder {
 		return "", ErrPlaceholder
 	}
-	if queryScan.control == txControlStartOrEnd || (queryScan.control == txControlSavepoint && !inTx) {
+	if !queryScan.control.isAllowed(inTx) {
 		return "", ErrTransactionControl
 	}
 	return queryScan.text, nil

@@ -14,6 +14,17 @@ const (
 	txControlStartOrEnd
 )
 
+// isAllowed reports whether a share runs a statement with control c, inside a share transaction when inTx is true.
+func (c txControl) isAllowed(inTx bool) bool {
+	switch c {
+	case txControlNone:
+		return true
+	case txControlSavepoint:
+		return inTx
+	}
+	return false
+}
+
 // backslashEscapesControl returns how query acts on a transaction on PostgreSQL with standard_conforming_strings off.
 func backslashEscapesControl(query string) txControl {
 	s := scanner{query: query, isBackslashEscapePass: true}
