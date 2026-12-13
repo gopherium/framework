@@ -3,6 +3,7 @@
 package dbkit_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -43,6 +44,75 @@ var txControlSavepointTexts = []string{
 	"ROLLBACK WORK TO a",
 }
 
+// txControlShareCase is one engine and statement kind a share test runs, with the place it sends its statements to.
+type txControlShareCase struct {
+	name   string
+	engine dbkit.Engine
+	kind   shareKind
+	where  shareWhere
+}
+
+// txControlEngineKindCases returns each engine paired with each statement kind.
+func txControlEngineKindCases() []txControlShareCase {
+	cases := make([]txControlShareCase, 0, len(txControlEngines)*len(shareKinds))
+	for _, engine := range txControlEngines {
+		for _, kind := range shareKinds {
+			cases = append(cases, txControlShareCase{name: engine.String() + " " + kind.name, engine: engine, kind: kind})
+		}
+	}
+	return cases
+}
+
+// txControlEngineKindWhereCases returns each engine and statement kind paired with each place a statement is sent to.
+func txControlEngineKindWhereCases() []txControlShareCase {
+	cases := make([]txControlShareCase, 0, len(txControlEngines)*len(shareKinds)*len(shareWheres))
+	for _, engineKindCase := range txControlEngineKindCases() {
+		for _, where := range shareWheres {
+			cases = append(cases, txControlShareCase{
+				name:   engineKindCase.name + " " + where.name,
+				engine: engineKindCase.engine,
+				kind:   engineKindCase.kind,
+				where:  where,
+			})
+		}
+	}
+	return cases
+}
+
+// assertTxControlRejected fails t unless k rejects each of texts on shareOrTx under ctx with ErrTransactionControl.
+func (k shareKind) assertTxControlRejected(
+	t *testing.T, ctx context.Context, shareOrTx shareStatements, texts []string,
+) {
+	t.Helper()
+	for _, text := range texts {
+		if err := k.run(ctx, shareOrTx, text); !errors.Is(err, dbkit.ErrTransactionControl) {
+			t.Errorf("%s(%q) error = %v, want %v", k.name, text, err, dbkit.ErrTransactionControl)
+		}
+	}
+}
+
+// txControlAssertSavepointsRun fails t unless kind runs each savepoint text in tx and the driver receives it.
+func txControlAssertSavepointsRun(t *testing.T, kind shareKind, tx *dbkit.Tx, fake *fakeDriver) {
+	t.Helper()
+	for _, text := range txControlSavepointTexts {
+		if err := kind.run(t.Context(), tx, text); err != nil {
+			t.Errorf("Tx.%s(%q) error = %v, want nil", kind.name, text, err)
+		}
+		if !fake.saw(kind.op, text) {
+			t.Errorf("driver calls = %v, want %q", fake.log(), kind.op+" "+text)
+		}
+	}
+}
+
+// txControlStatementQueries returns the query of each statement, in order.
+func txControlStatementQueries(statements []dbkit.Statement) []string {
+	queries := make([]string, len(statements))
+	for i, statement := range statements {
+		queries[i] = statement.Query
+	}
+	return queries
+}
+
 // txControlAssertNoText fails t when the driver received any statement text.
 func txControlAssertNoText(t *testing.T, fake *fakeDriver) {
 	t.Helper()
@@ -74,24 +144,16 @@ func TestErrTransactionControlNamesBeginCommitAndRollback(t *testing.T) {
 func TestAShareRejectsAStatementThatStartsOrEndsATransaction(t *testing.T) {
 	t.Parallel()
 
-	for _, engine := range txControlEngines {
-		for _, where := range shareWheres {
-			for _, kind := range shareKinds {
-				t.Run(engine.String()+" "+kind.name+" "+where.name, func(t *testing.T) {
-					t.Parallel()
-					share, fake := shareOpen(t, engine, shareOptions(1))
-					shareOrTx := where.on(t, share)
+	for _, shareCase := range txControlEngineKindWhereCases() {
+		t.Run(shareCase.name, func(t *testing.T) {
+			t.Parallel()
+			share, fake := shareOpen(t, shareCase.engine, shareOptions(1))
+			shareOrTx := shareCase.where.on(t, share)
 
-					for _, text := range txControlStartOrEndTexts {
-						if err := kind.run(t.Context(), shareOrTx, text); !errors.Is(err, dbkit.ErrTransactionControl) {
-							t.Errorf("%s(%q) error = %v, want %v", kind.name, text, err, dbkit.ErrTransactionControl)
-						}
-					}
+			shareCase.kind.assertTxControlRejected(t, t.Context(), shareOrTx, txControlStartOrEndTexts)
 
-					txControlAssertNoText(t, fake)
-				})
-			}
-		}
+			txControlAssertNoText(t, fake)
+		})
 	}
 }
 
@@ -102,22 +164,16 @@ func TestARejectedTransactionStatementTakesNoSlot(t *testing.T) {
 		t.Run(engine.String(), func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				share, fake, seen := shareWatched(t, engine)
+				share, fake, observerStatements := shareWatched(t, engine)
 				ctx := shareBudget(t, 10).Attach(t.Context())
 				openRows := shareMustQuery(t, share)
-				shareDrain(seen)
+				shareDrain(observerStatements)
 				start := time.Now()
 
 				var observerQueries []string
 				for _, kind := range shareKinds {
-					for _, text := range []string{"COMMIT", "SAVEPOINT a"} {
-						if err := kind.run(ctx, share, text); !errors.Is(err, dbkit.ErrTransactionControl) {
-							t.Errorf("%s(%q) error = %v, want %v", kind.name, text, err, dbkit.ErrTransactionControl)
-						}
-					}
-					for _, s := range shareDrain(seen) {
-						observerQueries = append(observerQueries, s.Query)
-					}
+					kind.assertTxControlRejected(t, ctx, share, []string{"COMMIT", "SAVEPOINT a"})
+					observerQueries = append(observerQueries, txControlStatementQueries(shareDrain(observerStatements))...)
 				}
 
 				if waitTime := time.Since(start); waitTime != 0 {
@@ -127,12 +183,8 @@ func TestARejectedTransactionStatementTakesNoSlot(t *testing.T) {
 				if !slices.Equal(observerQueries, want) {
 					t.Errorf("observer queries = %v, want %v", observerQueries, want)
 				}
-				if got := fake.log(); !slices.Equal(got, []string{"query " + shareRead}) {
-					t.Errorf("driver calls = %v, want only the held query", got)
-				}
-				if count, _ := dbkit.QueriesIn(ctx); count.Total != 6 {
-					t.Errorf("QueriesIn().Total = %d, want the 6 rejected statements counted", count.Total)
-				}
+				wantCalls(t, fake, "query "+shareRead)
+				shareCounted(t, ctx, dbkit.QueryCount{Total: 6, ByID: map[string]int{shareID: 6}})
 				if err := openRows.Close(); err != nil {
 					t.Errorf("Close() error = %v, want nil", err)
 				}
@@ -145,37 +197,23 @@ func TestARejectedTransactionStatementTakesNoSlot(t *testing.T) {
 func TestASavepointRunsOnlyInsideAShareTransaction(t *testing.T) {
 	t.Parallel()
 
-	for _, engine := range txControlEngines {
-		for _, kind := range shareKinds {
-			t.Run(engine.String()+" "+kind.name, func(t *testing.T) {
-				t.Parallel()
-				synctest.Test(t, func(t *testing.T) {
-					share, fake := shareOpen(t, engine, shareOptions(1))
+	for _, shareCase := range txControlEngineKindCases() {
+		t.Run(shareCase.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				share, fake := shareOpen(t, shareCase.engine, shareOptions(1))
 
-					for _, text := range txControlSavepointTexts {
-						if err := kind.run(t.Context(), share, text); !errors.Is(err, dbkit.ErrTransactionControl) {
-							t.Errorf("%s(%q) on the share error = %v, want %v",
-								kind.name, text, err, dbkit.ErrTransactionControl)
-						}
-					}
-					txControlAssertNoText(t, fake)
-					tx := shareMustBegin(t, share)
-					for _, text := range txControlSavepointTexts {
-						if err := kind.run(t.Context(), tx, text); err != nil {
-							t.Errorf("Tx.%s(%q) error = %v, want nil", kind.name, text, err)
-						}
-						if !fake.saw(kind.op, text) {
-							t.Errorf("driver calls = %v, want %q", fake.log(), kind.op+" "+text)
-						}
-					}
+				shareCase.kind.assertTxControlRejected(t, t.Context(), share, txControlSavepointTexts)
+				txControlAssertNoText(t, fake)
+				tx := shareMustBegin(t, share)
+				txControlAssertSavepointsRun(t, shareCase.kind, tx, fake)
 
-					if err := tx.Commit(); err != nil {
-						t.Errorf("Commit() error = %v, want nil", err)
-					}
-					txControlAssertFreeSlot(t, share)
-				})
+				if err := tx.Commit(); err != nil {
+					t.Errorf("Commit() error = %v, want nil", err)
+				}
+				txControlAssertFreeSlot(t, share)
 			})
-		}
+		})
 	}
 }
 
@@ -198,10 +236,7 @@ func TestARejectedStatementLeavesTheShareTransactionOpen(t *testing.T) {
 				t.Errorf("Commit() error = %v, want nil", err)
 			}
 
-			want := []string{"begin", "exec " + shareRead, "commit"}
-			if got := fake.log(); !slices.Equal(got, want) {
-				t.Errorf("driver calls = %v, want %v", got, want)
-			}
+			wantCalls(t, fake, "begin", "exec "+shareRead, "commit")
 		})
 	}
 }
