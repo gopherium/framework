@@ -12,7 +12,7 @@ Releases of this module are tagged `gonsole/auth/sqlite/vX.Y.Z`.
 
 ### Changed
 
-- The module needs Go 1.27.4.
+- The module needs Go 1.27.5.
 
 ## [0.2.0] - 2026-10-14
 
