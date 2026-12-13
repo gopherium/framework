@@ -151,7 +151,7 @@ func (s *scanner) word() {
 	start := s.pos
 	s.pos = s.identEnd(start + 1)
 	w := s.query[start:s.pos]
-	if s.afterSemicolon || s.escapeString(w) || s.keywordWrites(w) {
+	if s.afterSemicolon || s.opensEscapeString(w) || s.keywordWrites(w) {
 		s.writes = true
 	}
 	s.sawWord = true
@@ -170,8 +170,8 @@ func (s *scanner) keywordWrites(w string) bool {
 	return isKeyword(w, "INSERT") || isKeyword(w, "DELETE") || isKeyword(w, "INTO")
 }
 
-// escapeString reports whether w opens a PostgreSQL escape string.
-func (s *scanner) escapeString(w string) bool {
+// opensEscapeString reports whether w opens a PostgreSQL escape string.
+func (s *scanner) opensEscapeString(w string) bool {
 	return !s.sqlite && (w == "E" || w == "e") && s.byteIs(s.pos, '\'')
 }
 
@@ -266,14 +266,14 @@ func (s *scanner) slash() {
 
 // dollar reads a token that starts with a dollar sign.
 func (s *scanner) dollar() {
-	digits := s.digitsEnd(s.pos + 1)
+	digitsEnd := s.digitsEnd(s.pos + 1)
 	switch {
 	case !s.sqlite:
-		s.postgresDollar(digits)
-	case digits > s.pos+1 && !s.identAt(digits):
+		s.postgresDollar(digitsEnd)
+	case digitsEnd > s.pos+1 && !s.identAt(digitsEnd):
 		s.placeholder = s.placeholder || s.named
 		s.swap(s.pos)
-		s.pos = digits
+		s.pos = digitsEnd
 		s.other()
 	default:
 		s.variable()
@@ -281,11 +281,11 @@ func (s *scanner) dollar() {
 }
 
 // postgresDollar reads a numbered parameter, a lone dollar sign, or the opening of a dollar quote that writes.
-func (s *scanner) postgresDollar(digits int) {
-	if digits == s.pos+1 && s.identAt(digits) {
+func (s *scanner) postgresDollar(digitsEnd int) {
+	if digitsEnd == s.pos+1 && s.identAt(digitsEnd) {
 		s.writes = true
 	}
-	s.pos = digits
+	s.pos = digitsEnd
 	s.other()
 }
 
