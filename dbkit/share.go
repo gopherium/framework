@@ -31,6 +31,8 @@ var (
 	ErrRefused = errors.New("dbkit: the observer refused the statement")
 	// ErrPlaceholder marks a SQLite statement with a question mark parameter, or a $N after a named parameter.
 	ErrPlaceholder = errors.New("dbkit: write every parameter as $N")
+	// ErrTransactionControl marks a statement that starts or ends a transaction, or a savepoint outside one.
+	ErrTransactionControl = errors.New("dbkit: start and end a transaction with Begin, Commit and Rollback")
 )
 
 // Share is a capped, timed and counted view of one database handle, lent to one part of an application.
@@ -139,7 +141,7 @@ type runner interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// admit counts query, shows it to the observer and refuses a SQLite placeholder, and returns the text to send.
+// admit counts and shows query, rejects a SQLite placeholder or a transaction statement, and returns the text to send.
 func (s *Share) admit(ctx context.Context, kind Kind, inTx bool, query string) (string, error) {
 	queryScan := scan(query, s.engine)
 	count, isPastBudget := countStatement(ctx, s.id)
@@ -157,6 +159,9 @@ func (s *Share) admit(ctx context.Context, kind Kind, inTx bool, query string) (
 	}
 	if queryScan.placeholder {
 		return "", ErrPlaceholder
+	}
+	if queryScan.control == txControlStartOrEnd || (queryScan.control == txControlSavepoint && !inTx) {
+		return "", ErrTransactionControl
 	}
 	return queryScan.text, nil
 }

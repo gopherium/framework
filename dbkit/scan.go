@@ -15,6 +15,8 @@ type scanned struct {
 	writes bool
 	// placeholder reports a SQLite question mark, or a $N after a named parameter, outside quotes and comments.
 	placeholder bool
+	// control is how the statements outside a body act on a transaction, a start or end winning over a savepoint.
+	control txControl
 }
 
 // scanner is the state of one pass over a query.
@@ -23,6 +25,10 @@ type scanner struct {
 	query string
 	// sqlite reports whether the engine reads SQLite's quote forms, parameters and spaces.
 	sqlite bool
+	// isBackslashEscapePass reports whether the pass reads plain PostgreSQL strings with standard_conforming_strings off.
+	isBackslashEscapePass bool
+	// hasBackslashString reports whether a plain PostgreSQL string read so far holds a backslash.
+	hasBackslashString bool
 	// pos is the index of the next byte to read.
 	pos int
 	// out is the driver text built so far, empty until the first swap.
@@ -45,15 +51,37 @@ type scanner struct {
 	prev2 string
 	// prev3 is the token before prev2 when it, prev2 and prev were words, and empty otherwise.
 	prev3 string
+	// statementWordCount counts the words read in the current statement, or since the opening of a body.
+	statementWordCount int
+	// statementControl is how the current statement acts on a transaction, from the words read so far.
+	statementControl txControl
+	// control is how the statements read so far act on a transaction, a start or end winning over a savepoint.
+	control txControl
+	// parenDepth counts the parentheses open in the current statement.
+	parenDepth int
+	// canOpenBody reports whether the current statement creates a trigger, function or procedure.
+	canOpenBody bool
+	// isInBody reports whether the scan is inside the body of a trigger, function or procedure.
+	isInBody bool
 }
 
-// scan reads query once for engine and returns what it learns.
+// scan reads query for engine and returns what it learns, reading it twice when a PostgreSQL string holds a backslash.
 func scan(query string, engine Engine) scanned {
 	s := scanner{query: query, sqlite: engine == SQLite}
+	s.readAll()
+	control := s.control
+	if s.hasBackslashString {
+		control = max(control, backslashEscapesControl(query))
+	}
+	return scanned{text: s.text(), writes: s.writes || !s.sawWord, placeholder: s.placeholder, control: control}
+}
+
+// readAll reads every token of the query and ends its last statement.
+func (s *scanner) readAll() {
 	for s.pos < len(s.query) {
 		s.step()
 	}
-	return scanned{text: s.text(), writes: s.writes || !s.sawWord, placeholder: s.placeholder}
+	s.endStatement()
 }
 
 // text returns the driver text, the query itself when nothing was swapped.
@@ -87,9 +115,21 @@ func (s *scanner) step() {
 		s.word()
 	case isDigitByte(c):
 		s.number()
+	case c == '(' || c == ')':
+		s.readParen(c)
 	default:
 		s.symbol(c)
 	}
+}
+
+// readParen reads a parenthesis and counts how deep the current statement nests them.
+func (s *scanner) readParen(c byte) {
+	if c == '(' {
+		s.parenDepth++
+	} else {
+		s.parenDepth--
+	}
+	s.plain()
 }
 
 // number reads a number, with the identifier bytes after it on SQLite and its digits alone on PostgreSQL.
@@ -132,10 +172,11 @@ func (s *scanner) plain() {
 	s.other()
 }
 
-// semicolon reads a semicolon.
+// semicolon reads a semicolon, which ends the current statement.
 func (s *scanner) semicolon() {
 	s.plain()
 	s.afterSemicolon = true
+	s.endStatement()
 }
 
 // other records a token that is neither a space, a comment nor a word.
@@ -146,16 +187,22 @@ func (s *scanner) other() {
 	s.prev3, s.prev2, s.prev = "", "", ""
 }
 
-// word reads a word and records whether it makes the statement write.
+// word reads a word, with the escape string it opens, and records whether it writes and how it acts on a transaction.
 func (s *scanner) word() {
 	start := s.pos
 	s.pos = s.identEnd(start + 1)
 	w := s.query[start:s.pos]
-	if s.afterSemicolon || s.opensEscapeString(w) || s.keywordWrites(w) {
+	isEscapePrefix := s.opensEscapeString(w)
+	if s.afterSemicolon || isEscapePrefix || s.keywordWrites(w) {
 		s.writes = true
 	}
 	s.sawWord = true
+	s.statementWordCount++
+	s.recordTxWord(w)
 	s.prev3, s.prev2, s.prev = s.prev2, s.prev, w
+	if isEscapePrefix {
+		s.readEscapeString()
+	}
 }
 
 // keywordWrites reports whether w makes the statement write in its place among the words read so far.
@@ -175,8 +222,59 @@ func (s *scanner) opensEscapeString(w string) bool {
 	return !s.sqlite && (w == "E" || w == "e") && s.byteIs(s.pos, '\'')
 }
 
+// readEscapeString reads a PostgreSQL escape string, with its backslash escapes and any quote that carries it on.
+func (s *scanner) readEscapeString() {
+	for i := s.pos + 1; i < len(s.query); i++ {
+		switch {
+		case s.query[i] == '\\', s.query[i] == '\'' && s.byteIs(i+1, '\''):
+			i++
+		case s.query[i] == '\'':
+			continuationIndex := s.continuationQuote(i + 1)
+			if continuationIndex < 0 {
+				s.pos = i + 1
+				s.other()
+				return
+			}
+			i = continuationIndex
+		}
+	}
+	s.unclosed()
+}
+
+// continuationQuote returns the index of the quote that carries on a string closed before i, or -1 when none does.
+func (s *scanner) continuationQuote(i int) int {
+	end := s.whitespaceEnd(i)
+	if s.byteIs(end, '\'') && strings.ContainsAny(s.query[i:end], "\n\r") {
+		return end
+	}
+	return -1
+}
+
+// whitespaceEnd returns the index after the run of spaces and line comments that starts at i.
+func (s *scanner) whitespaceEnd(i int) int {
+	for i < len(s.query) {
+		switch {
+		case isSpaceByte(s.query[i]):
+			i++
+		case s.query[i] == '-' && s.byteIs(i+1, '-'):
+			end := s.lineEnd(i + 2)
+			if end < 0 {
+				return len(s.query)
+			}
+			i += end + 2
+		default:
+			return i
+		}
+	}
+	return i
+}
+
 // quoted reads a string or quoted identifier closed by delim, where a doubled delim stays inside.
 func (s *scanner) quoted(delim byte) {
+	if delim == '\'' && s.isBackslashEscapePass {
+		s.readEscapeString()
+		return
+	}
 	i := s.pos + 1
 	for {
 		end := strings.IndexByte(s.query[i:], delim)
@@ -195,10 +293,11 @@ func (s *scanner) quoted(delim byte) {
 	}
 }
 
-// backslash marks a PostgreSQL string whose text holds a backslash as one that writes.
+// backslash marks a PostgreSQL string whose text holds a backslash as one that writes and that needs a second reading.
 func (s *scanner) backslash(delim byte, text string) {
 	if !s.sqlite && delim == '\'' && strings.IndexByte(text, '\\') >= 0 {
 		s.writes = true
+		s.hasBackslashString = true
 	}
 }
 
@@ -247,21 +346,52 @@ func (s *scanner) lineEnd(i int) int {
 	return strings.IndexAny(s.query[i:], "\n\r")
 }
 
-// slash reads a block comment up to the first closing mark, or a slash.
+// slash reads a block comment, or a slash.
 func (s *scanner) slash() {
 	if !s.byteIs(s.pos+1, '*') {
 		s.plain()
 		return
 	}
-	end := strings.Index(s.query[s.pos+2:], "*/")
+	end := s.commentEnd(s.pos + 2)
 	if end < 0 {
 		s.unclosed()
 		return
 	}
-	if !s.sqlite && strings.Contains(s.query[s.pos+2:s.pos+3+end], "/*") {
-		s.writes = true
+	s.pos = end
+}
+
+// commentEnd returns the index after the block comment whose text starts at i, or -1 when it never closes.
+func (s *scanner) commentEnd(i int) int {
+	if !s.sqlite {
+		return s.nestedCommentEnd(i)
 	}
-	s.pos += end + 4
+	end := strings.Index(s.query[i:], "*/")
+	if end < 0 {
+		return -1
+	}
+	return i + end + 2
+}
+
+// nestedCommentEnd returns commentEnd on PostgreSQL, where a comment inside a comment writes and needs its own close.
+func (s *scanner) nestedCommentEnd(i int) int {
+	depth := 1
+	for i+1 < len(s.query) {
+		switch s.query[i : i+2] {
+		case "/*":
+			s.writes = true
+			depth++
+			i += 2
+		case "*/":
+			depth--
+			i += 2
+			if depth == 0 {
+				return i
+			}
+		default:
+			i++
+		}
+	}
+	return -1
 }
 
 // dollar reads a token that starts with a dollar sign.
@@ -280,12 +410,38 @@ func (s *scanner) dollar() {
 	}
 }
 
-// postgresDollar reads a numbered parameter, a lone dollar sign, or the opening of a dollar quote that writes.
+// postgresDollar reads a $N parameter, a dollar quote that writes, or a lone dollar sign that writes before a name.
 func (s *scanner) postgresDollar(digitsEnd int) {
-	if digitsEnd == s.pos+1 && s.identAt(digitsEnd) {
-		s.writes = true
+	if digitsEnd == s.pos+1 {
+		tagEnd := s.dollarTagEnd(digitsEnd)
+		if s.byteIs(tagEnd, '$') {
+			s.readDollarQuote(tagEnd + 1)
+			return
+		}
+		s.writes = s.writes || s.identAt(digitsEnd)
 	}
 	s.pos = digitsEnd
+	s.other()
+}
+
+// dollarTagEnd returns the index after the run of letters, digits and underscores of a dollar quote tag at i.
+func (s *scanner) dollarTagEnd(i int) int {
+	for i < len(s.query) && (isWordStart(s.query[i]) || isDigitByte(s.query[i])) {
+		i++
+	}
+	return i
+}
+
+// readDollarQuote reads a dollar quote that writes, whose opening tag ends before bodyStart.
+func (s *scanner) readDollarQuote(bodyStart int) {
+	tag := s.query[s.pos:bodyStart]
+	end := strings.Index(s.query[bodyStart:], tag)
+	if end < 0 {
+		s.unclosed()
+		return
+	}
+	s.writes = true
+	s.pos = bodyStart + end + len(tag)
 	s.other()
 }
 
