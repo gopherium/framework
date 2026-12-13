@@ -10,9 +10,17 @@ Releases of this module are tagged `dbkit/vX.Y.Z`.
 
 ## [Unreleased]
 
+### Added
+
+- `ErrTransactionControl`, when a share rejects a statement that starts or ends a transaction, or a savepoint outside one.
+
 ### Changed
 
 - The module needs Go 1.27.5.
+
+### Fixed
+
+- A share rejects `BEGIN`, `COMMIT` and the other transaction statements, and a savepoint outside its own transactions, so no pooled connection stays inside a transaction.
 
 ## [0.3.0] - 2026-10-15
 
