@@ -12,7 +12,8 @@ Releases of this module are tagged `postgresblob/vX.Y.Z`.
 
 ### Changed
 
-- The module needs Go 1.27.4.
+- The module needs Go 1.27.5.
+- Requires `golang.org/x/net` v0.64.0, which fixes GO-2026-7051 and GO-2026-7052.
 
 ## [0.1.0] - 2026-10-25
 
