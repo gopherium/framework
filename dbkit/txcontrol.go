@@ -37,6 +37,8 @@ func (s *scanner) recordTxWord(w string) {
 	switch {
 	case s.isInBody:
 		s.isInBody = s.statementWordCount > 1 || !isKeyword(w, "END")
+	case s.isExplainPrefix(w):
+		s.statementWordCount = 0
 	case s.statementWordCount == 1:
 		s.statementControl = firstWordControl(w)
 	case s.canOpenBody && s.opensBody(w):
@@ -45,6 +47,22 @@ func (s *scanner) recordTxWord(w string) {
 	case s.statementWordCount <= 4:
 		s.recordLaterWord(w)
 	}
+}
+
+// isExplainPrefix reports whether w, the first word so far on SQLite, is EXPLAIN or a word of the QUERY PLAN after it.
+func (s *scanner) isExplainPrefix(w string) bool {
+	if !s.sqlite || s.statementWordCount != 1 {
+		return false
+	}
+	switch {
+	case isKeyword(w, "EXPLAIN"):
+		return true
+	case isKeyword(w, "QUERY"):
+		return isKeyword(s.prev, "EXPLAIN")
+	case isKeyword(w, "PLAN"):
+		return isKeyword(s.prev, "QUERY") && isKeyword(s.prev2, "EXPLAIN")
+	}
+	return false
 }
 
 // firstWordControl returns how a statement whose first word is w acts on a transaction, before a later word changes it.

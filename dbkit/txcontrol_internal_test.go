@@ -139,6 +139,13 @@ var txControlSQLiteCases = []txControlCase{
 	{"SELECT `a; COMMIT`", txControlNone},
 	{"SELECT 1 /* a /* b */ ; COMMIT */", txControlStartOrEnd},
 	{"SELECT 1; -- note\rCOMMIT", txControlNone},
+	{"EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END", txControlNone},
+	{"explain query plan create temp trigger tr after insert on t begin select 1; end", txControlNone},
+	{"EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END; COMMIT", txControlStartOrEnd},
+	{"EXPLAIN SELECT 1; COMMIT", txControlStartOrEnd},
+	{"SELECT explain FROM t; COMMIT", txControlStartOrEnd},
+	{"SELECT explain, begin FROM t", txControlNone},
+	{"EXPLAIN BEGIN", txControlStartOrEnd},
 }
 
 // txControlPostgresCases read as shown on PostgreSQL only.

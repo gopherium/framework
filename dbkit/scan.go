@@ -51,7 +51,7 @@ type scanner struct {
 	prev2 string
 	// prev3 is the token before prev2 when it, prev2 and prev were words, and empty otherwise.
 	prev3 string
-	// statementWordCount counts the words read in the current statement, or since the opening of a body.
+	// statementWordCount counts the words read in the current statement after any EXPLAIN prefix, or since a body opened.
 	statementWordCount int
 	// statementControl is how the current statement acts on a transaction, from the words read so far.
 	statementControl txControl
