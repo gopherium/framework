@@ -18,6 +18,7 @@ Releases of this module are tagged `pluginkit/vX.Y.Z`. Releases up to
 - `ScreenGate` is an optional interface whose `ShowsScreens` tells an application whether a plugin's admin menu entries and screens show for the caller in the context.
 - `plugintest.LifecycleFindings` checks the promises of the plugin contract from a plugin's own tests, each check on a new plugin within a time limit the application passes, and answers one `Finding` per broken promise with its rule, problem and fix.
 - `wire.CheckID` checks one manifest's id against the reserved ids and the generated wiring, as `Load` does.
+- `migrationstoretest.Run` checks any `MigrationStore` against the contract a host relies on, and `migrationstoretest.NewMemory` is a store in memory that keeps it.
 
 ## 0.13.0 - 2026-12-01
 

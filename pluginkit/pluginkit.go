@@ -35,9 +35,9 @@ type MigrationVersioner interface {
 
 // MigrationStore is an application's record of the migration version each plugin last applied.
 type MigrationStore interface {
-	// Versions returns every recorded version, keyed by plugin id, in one read.
+	// Versions returns every recorded version, keyed by plugin id, in one read, as a map the caller owns.
 	Versions(ctx context.Context) (map[string]string, error)
-	// Record stores version as the one plugin id has now applied.
+	// Record stores version as the one plugin id has now applied, adding the id when the store has none.
 	Record(ctx context.Context, id, version string) error
 }
 
