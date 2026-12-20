@@ -75,7 +75,7 @@ func WaitForListening(t testing.TB, stderr io.Reader) string {
 	t.Helper()
 	lines := bufio.NewScanner(stderr)
 	for lines.Scan() {
-		if address := listeningAddress(lines.Text()); address != "" {
+		if address := listeningAddress(lines.Bytes()); address != "" {
 			go func() { _, _ = io.Copy(io.Discard, stderr) }()
 			return address
 		}
@@ -84,48 +84,58 @@ func WaitForListening(t testing.TB, stderr io.Reader) string {
 	return ""
 }
 
+type logRecord struct {
+	Msg  string `json:"msg"`
+	Addr string `json:"addr"`
+}
+
 // listeningAddress reads the addr field of a listening record written by slog.
-func listeningAddress(line string) string {
-	var record struct{ Msg, Addr string }
-	if strings.HasPrefix(line, "{") {
-		if json.Unmarshal([]byte(line), &record) == nil && record.Msg == "listening" {
-			return record.Addr
+func listeningAddress(line []byte) string {
+	var record logRecord
+	if len(line) > 0 && line[0] == '{' {
+		if json.Unmarshal(line, &record) != nil {
+			return ""
 		}
+	} else {
+		record = textRecord(line)
+	}
+	if record.Msg != "listening" {
 		return ""
 	}
-	for line != "" {
-		key, value, rest := textField(line)
+	return record.Addr
+}
+
+func textRecord(line []byte) logRecord {
+	var record logRecord
+	// Serve appends the bound address after any fields set by Logger.With.
+	for fields := string(line); fields != ""; {
+		key, tail := textToken(fields, '=')
+		value, rest := textToken(tail, ' ')
 		switch key {
 		case "msg":
-			if value != "listening" {
-				return ""
-			}
 			record.Msg = value
 		case "addr":
 			record.Addr = value
 		}
-		if record.Msg != "" && record.Addr != "" {
-			return record.Addr
-		}
-		line = rest
+		fields = rest
 	}
-	return ""
+	return record
 }
 
-// Read one slog text field at a time so quoted values cannot masquerade as fields.
-func textField(line string) (key, value, rest string) {
-	key, tail, ok := strings.Cut(line, "=")
-	if !ok {
-		return "", "", ""
+// Both keys and values in slog text can contain their separator when quoted.
+func textToken(text string, separator byte) (value, rest string) {
+	if !strings.HasPrefix(text, `"`) {
+		value, rest, _ = strings.Cut(text, string(separator))
+		return value, rest
 	}
-	if strings.HasPrefix(tail, `"`) {
-		quoted, err := strconv.QuotedPrefix(tail)
-		if err != nil {
-			return "", "", ""
-		}
-		value, _ = strconv.Unquote(quoted)
-		return key, value, strings.TrimPrefix(tail[len(quoted):], " ")
+	quoted, err := strconv.QuotedPrefix(text)
+	if err != nil {
+		return "", ""
 	}
-	value, rest, _ = strings.Cut(tail, " ")
-	return key, value, rest
+	rest = text[len(quoted):]
+	if len(rest) > 0 && rest[0] != separator {
+		return "", ""
+	}
+	value, _ = strconv.Unquote(quoted)
+	return value, strings.TrimPrefix(rest, string(separator))
 }

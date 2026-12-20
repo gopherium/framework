@@ -220,12 +220,17 @@ func TestWaitForListeningReturnsOnceTheServerListensAndDrainsTheRest(t *testing.
 	}{
 		{"a text log", "level=INFO msg=starting\nlevel=INFO msg=listening addr=127.0.0.1:8080\n", "127.0.0.1:8080"},
 		{"a JSON log", `{"msg":"starting"}` + "\n" + `{"addr":"[::1]:9999","msg":"listening"}` + "\n", "[::1]:9999"},
+		{"truncated JSON", `{"msg":"listening","addr":":0"` + "\nmsg=listening addr=:8417\n", ":8417"},
 		{"an earlier mention", "msg=\"not listening\" addr=:0\nmsg=listening addr=:8411\n", ":8411"},
 		{"a quoted example", "msg=starting detail=\"got msg=listening addr=:0 here\"\nmsg=listening addr=:8414\n", ":8414"},
 		{"a quoted field", "msg=listening note=\"old addr=:0 here\" addr=:8415\n", ":8415"},
 		{"malformed lines", "starting\nmsg=listening addr=\"truncated\naddr=:8416 msg=listening\n", ":8416"},
+		{"malformed address", "msg=listening addr=\":0\"extra\nmsg=listening addr=:8421\n", ":8421"},
 		{"a missing address", "{\"msg\":\"listening\"}\nmsg=listening addr=:8412\n", ":8412"},
 		{"extra fields", "msg=listening service=demo addr=:8413 pid=1\n", ":8413"},
+		{"a configured address", "msg=listening addr=:0 addr=:8418\n", ":8418"},
+		{"a quoted key", `msg=listening "build=tag"="release one" addr=:8419` + "\n", ":8419"},
+		{"duplicate JSON keys", `{"msg":"listening","addr":":0","addr":":8420"}` + "\n", ":8420"},
 		{"a quoted socket", "msg=listening addr=\"/tmp/demo app.sock\" pid=1\n", "/tmp/demo app.sock"},
 	}
 	for _, tc := range cases {
@@ -269,10 +274,11 @@ func TestWaitForListeningReturnsThePortTheServerBound(t *testing.T) {
 	defer func() { _ = read.Close() }()
 	timeouts := gonsole.Timeouts{Grace: time.Second, CancelGrace: time.Second, StopGrace: time.Second}
 	server := gonsole.NewServer("127.0.0.1:0", http.NotFoundHandler(), timeouts)
+	logger := slog.New(slog.NewTextHandler(write, nil)).With("addr", server.Addr, "build=tag", "release one")
 	done := make(chan error, 1)
 	go func() {
 		defer func() { _ = write.Close() }()
-		done <- gonsole.Serve(ctx, server, timeouts, nil, slog.New(slog.NewTextHandler(write, nil)))
+		done <- gonsole.Serve(ctx, server, timeouts, nil, logger)
 	}()
 
 	address := testkit.WaitForListening(t, read)
