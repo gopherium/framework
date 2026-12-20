@@ -231,6 +231,8 @@ func TestWaitForListeningReturnsOnceTheServerListensAndDrainsTheRest(t *testing.
 		{"a configured address", "msg=listening addr=:0 addr=:8418\n", ":8418"},
 		{"a quoted key", `msg=listening "build=tag"="release one" addr=:8419` + "\n", ":8419"},
 		{"duplicate JSON keys", `{"msg":"listening","addr":":0","addr":":8420"}` + "\n", ":8420"},
+		{"array metadata", `{"msg":"listening","addr":":8422","peers":[{"addr":":0"}]}` + "\n", ":8422"},
+		{"contextual message", "msg=starting msg=listening addr=:0\nmsg=listening addr=:8423\n", ":8423"},
 		{"a quoted socket", "msg=listening addr=\"/tmp/demo app.sock\" pid=1\n", "/tmp/demo app.sock"},
 	}
 	for _, tc := range cases {
@@ -260,6 +262,31 @@ func TestWaitForListeningReturnsOnceTheServerListensAndDrainsTheRest(t *testing.
 				}
 			case <-time.After(5 * time.Second):
 				t.Error("a later line blocked, want the rest of stderr drained")
+			}
+		})
+	}
+}
+
+func TestWaitForListeningWithLoggerAttributes(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		format  string
+		grouped bool
+	}{{"text", false}, {"json", false}, {"text", true}, {"json", true}} {
+		t.Run(fmt.Sprintf("%s/grouped=%t", tc.format, tc.grouped), func(t *testing.T) {
+			var log strings.Builder
+			var handler slog.Handler = slog.NewTextHandler(&log, nil)
+			if tc.format == "json" {
+				handler = slog.NewJSONHandler(&log, nil)
+			}
+			logger := slog.New(handler).With("msg", "context", "addr", 0)
+			if tc.grouped {
+				logger = logger.WithGroup("server").WithGroup("http")
+			}
+			logger.Info("listening", "addr", "127.0.0.1:8410")
+			if got := testkit.WaitForListening(t, strings.NewReader(log.String())); got != "127.0.0.1:8410" {
+				t.Errorf("got %q for %s", got, log.String())
 			}
 		})
 	}

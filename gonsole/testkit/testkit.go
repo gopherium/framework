@@ -5,6 +5,7 @@ package testkit
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"io"
 	"net"
@@ -85,41 +86,72 @@ func WaitForListening(t testing.TB, stderr io.Reader) string {
 }
 
 type logRecord struct {
-	Msg  string `json:"msg"`
-	Addr string `json:"addr"`
+	messageSeen bool
+	listening   bool
+	address     string
 }
 
 // listeningAddress reads the addr field of a listening record written by slog.
 func listeningAddress(line []byte) string {
 	var record logRecord
 	if len(line) > 0 && line[0] == '{' {
-		if json.Unmarshal(line, &record) != nil {
+		if !json.Valid(line) {
 			return ""
 		}
+		dec := json.NewDecoder(bytes.NewReader(line))
+		dec.UseNumber()
+		_, _ = dec.Token() // opening brace of a validated object
+		record.readJSON(dec, true)
 	} else {
-		record = textRecord(line)
+		record.readText(line)
 	}
-	if record.Msg != "listening" {
+	if !record.listening {
 		return ""
 	}
-	return record.Addr
+	return record.address
 }
 
-func textRecord(line []byte) logRecord {
-	var record logRecord
-	// Serve appends the bound address after any fields set by Logger.With.
+// The built-in message precedes Logger.With fields. Serve appends the bound
+// address after them, possibly inside a group.
+func (r *logRecord) field(key string, value any) {
+	switch {
+	case key == "msg" && !r.messageSeen:
+		r.messageSeen = true
+		r.listening = value == "listening"
+	case key == "addr" || strings.HasSuffix(key, ".addr"):
+		r.address, _ = value.(string)
+	}
+}
+
+// Decode fields in order. A map would lose duplicate keys and their order.
+func (r *logRecord) readJSON(dec *json.Decoder, top bool) {
+	for dec.More() {
+		key, _ := dec.Token()
+		value, _ := dec.Token()
+		switch {
+		case value == json.Delim('{'):
+			r.readJSON(dec, false)
+		case value == json.Delim('['):
+			// Arrays are attribute data, never slog groups.
+			for dec.More() {
+				var ignored json.RawMessage
+				_ = dec.Decode(&ignored)
+			}
+			_, _ = dec.Token()
+		case key == "addr" || (top && key == "msg"):
+			r.field(key.(string), value)
+		}
+	}
+	_, _ = dec.Token() // closing brace
+}
+
+func (r *logRecord) readText(line []byte) {
 	for fields := string(line); fields != ""; {
 		key, tail := textToken(fields, '=')
 		value, rest := textToken(tail, ' ')
-		switch key {
-		case "msg":
-			record.Msg = value
-		case "addr":
-			record.Addr = value
-		}
+		r.field(key, value)
 		fields = rest
 	}
-	return record
 }
 
 // Both keys and values in slog text can contain their separator when quoted.
