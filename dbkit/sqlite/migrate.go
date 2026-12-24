@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/database"
 )
 
 // Migrations are the migrations of one owner and how a run of them waits for the migration lock.
@@ -29,6 +31,16 @@ type Migrations struct {
 	LockWait time.Duration
 	// LockPoll is how often a waiting run tries the migration lock, above zero.
 	LockPoll time.Duration
+	// StatementsByVersion are the statements by SQL migration version, each run in the transaction of its version.
+	StatementsByVersion map[int64]VersionStatement
+}
+
+// VersionStatement is a statement Migrate runs in the transaction of one SQL migration version.
+type VersionStatement struct {
+	// Query is the SQL text, with placeholders such as ?1 and ?2, and must not start or end a transaction.
+	Query string
+	// Args are the values of the placeholders of Query, in order.
+	Args []any
 }
 
 const (
@@ -62,9 +74,9 @@ var (
 		"TEMPORARY", "THEN", "TIES", "TO", "TRANSACTION", "TRIGGER", "UNBOUNDED", "UNION", "UNIQUE", "UPDATE",
 		"USING", "VACUUM", "VALUES", "VIEW", "VIRTUAL", "WHEN", "WHERE", "WINDOW", "WITH", "WITHOUT",
 	}
-	// errNoHandle refuses a nil handle.
+	// errNoHandle rejects a nil handle.
 	errNoHandle = errors.New("dbkit: Migrate needs a database handle, got nil")
-	// errNoFile refuses a handle whose main database has no file.
+	// errNoFile rejects a handle whose main database has no file.
 	errNoFile = errors.New("dbkit: Migrate needs a database file, and the handle has none")
 )
 
@@ -102,7 +114,7 @@ func (noLocker) SessionUnlock(context.Context, *sql.Conn) error {
 	return nil
 }
 
-// check returns the error for the first option Migrate refuses.
+// check returns the error for the first option Migrate rejects before it reads the migrations.
 func (m Migrations) check() error {
 	switch {
 	case m.Table == "":
@@ -117,6 +129,23 @@ func (m Migrations) check() error {
 	}
 	if i := slices.Index(m.Go, nil); i >= 0 {
 		return fmt.Errorf("dbkit: the option Go holds nil at index %d", i)
+	}
+	return nil
+}
+
+// checkStatements returns the error for the first statement of m that no migration of sources can run.
+func (m Migrations) checkStatements(sources []*goose.Source) error {
+	for _, version := range slices.Sorted(maps.Keys(m.StatementsByVersion)) {
+		i := slices.IndexFunc(sources, func(source *goose.Source) bool { return source.Version == version })
+		switch {
+		case m.StatementsByVersion[version].Query == "":
+			return fmt.Errorf("dbkit: the option StatementsByVersion holds version %d with an empty Query", version)
+		case i < 0:
+			return fmt.Errorf("dbkit: the option StatementsByVersion holds version %d, which no migration has", version)
+		case sources[i].Type != goose.TypeSQL:
+			return fmt.Errorf("dbkit: the option StatementsByVersion holds version %d, a Go migration, "+
+				"but only a SQL migration runs a statement in its transaction", version)
+		}
 	}
 	return nil
 }
@@ -142,7 +171,7 @@ func checkTransactions(fsys fs.FS) error {
 		if err != nil {
 			return fmt.Errorf("dbkit: read the SQL migration %s: %w", name, err)
 		}
-		if noTransaction(string(text)) {
+		if isMarkedNoTransaction(string(text)) {
 			return fmt.Errorf("dbkit: the SQL migration %s is marked NO TRANSACTION, "+
 				"and Migrate runs every SQL migration in one transaction", name)
 		}
@@ -150,8 +179,8 @@ func checkTransactions(fsys fs.FS) error {
 	return nil
 }
 
-// noTransaction reports whether text holds a line goose reads as its NO TRANSACTION annotation.
-func noTransaction(text string) bool {
+// isMarkedNoTransaction reports whether text holds a line goose reads as its NO TRANSACTION annotation.
+func isMarkedNoTransaction(text string) bool {
 	for line := range strings.Lines(text) {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "--") || !strings.Contains(line, "+goose") {
@@ -177,6 +206,60 @@ func databasePath(ctx context.Context, db *sql.DB) (string, error) {
 	return path, nil
 }
 
+// statementStore is a store of the version table that runs the statement of each version after the version's row.
+type statementStore struct {
+	// StoreExtender is the store that writes the rows of the version table.
+	database.StoreExtender
+	// statementsByVersion are the statements by SQL migration version.
+	statementsByVersion map[int64]VersionStatement
+}
+
+// Insert writes the row of the version of req on db, then runs the statement of the version on db.
+func (s statementStore) Insert(ctx context.Context, db database.DBTxConn, req database.InsertRequest) error {
+	if err := s.StoreExtender.Insert(ctx, db, req); err != nil {
+		return err
+	}
+	statement, hasStatement := s.statementsByVersion[req.Version]
+	if !hasStatement {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, statement.Query, statement.Args...); err != nil {
+		return fmt.Errorf("dbkit: run the statement of version %d: %w", req.Version, err)
+	}
+	return nil
+}
+
+// must returns value, and panics with err when err is set.
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
+}
+
+// storeOf returns goose's own SQLite store of the version table of m, which runs the statements of m.
+func storeOf(m Migrations) database.Store {
+	store := must(database.NewStore(database.DialectSQLite3, m.Table)).(database.StoreExtender)
+	return statementStore{StoreExtender: store, statementsByVersion: m.StatementsByVersion}
+}
+
+// providerOf returns goose's runner of m on db, or the error for a statement of m its version cannot run.
+func providerOf(db *sql.DB, m Migrations) (*goose.Provider, error) {
+	provider, err := goose.NewProvider(goose.DialectCustom, db, m.FS,
+		goose.WithStore(storeOf(m)),
+		goose.WithDisableGlobalRegistry(true),
+		goose.WithGoMigrations(m.Go...),
+		goose.WithSessionLocker(noLocker{}),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("dbkit: build the migration runner of %s: %w", m.Table, err)
+	}
+	if err := m.checkStatements(provider.ListSources()); err != nil {
+		return nil, err
+	}
+	return provider, nil
+}
+
 // Migrate applies every pending migration of m to the database of db while it holds the lock file beside it.
 func Migrate(ctx context.Context, db *sql.DB, m Migrations) (err error) {
 	if db == nil {
@@ -188,18 +271,13 @@ func Migrate(ctx context.Context, db *sql.DB, m Migrations) (err error) {
 	if err := checkTransactions(m.FS); err != nil {
 		return err
 	}
-	path, err := databasePath(ctx, db)
+	provider, err := providerOf(db, m)
 	if err != nil {
 		return err
 	}
-	provider, err := goose.NewProvider(goose.DialectSQLite3, db, m.FS,
-		goose.WithTableName(m.Table),
-		goose.WithDisableGlobalRegistry(true),
-		goose.WithGoMigrations(m.Go...),
-		goose.WithSessionLocker(noLocker{}),
-	)
+	path, err := databasePath(ctx, db)
 	if err != nil {
-		return fmt.Errorf("dbkit: build the migration runner of %s: %w", m.Table, err)
+		return err
 	}
 	locker := &fileLocker{
 		name: migrationLockName, path: path + lockSuffix, database: path, wait: m.LockWait, poll: m.LockPoll,
