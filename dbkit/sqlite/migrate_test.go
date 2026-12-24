@@ -328,12 +328,44 @@ func TestMigrateRunsNoStatementForAVersionWhoseRowFails(t *testing.T) {
 
 	err := sqlite.Migrate(t.Context(), db, m)
 
-	if err == nil || !strings.Contains(err.Error(), "one version only") ||
-		strings.Contains(err.Error(), "dbkit: run the statement") {
-		t.Errorf("Migrate() error = %v, want the error of the version row", err)
+	if err == nil || !strings.Contains(err.Error(), "one version only") {
+		t.Fatalf("Migrate() error = %v, want the error of the version row", err)
+	}
+	if strings.Contains(err.Error(), "dbkit: run the statement") {
+		t.Errorf("Migrate() error = %v, want no statement run after the version row failed", err)
 	}
 	migrateMustVersions(t, db, migrateFirstTable, 0, 1)
 	migrateMustRecord(t, db, "")
+}
+
+// migrateRejection is a change that makes valid migrations invalid, and the error Migrate rejects them with.
+type migrateRejection struct {
+	// name names the case.
+	name string
+	// change makes the migrations invalid.
+	change func(m *sqlite.Migrations)
+	// want is the text of the error.
+	want string
+}
+
+// migrateMustReject fails the test unless Migrate rejects the migrations of each case and leaves the folder untouched.
+func migrateMustReject(t *testing.T, cases []migrateRejection) {
+	t.Helper()
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db, path := migrateOpen(t)
+			m := migrateValid()
+			c.change(&m)
+
+			err := sqlite.Migrate(t.Context(), db, m)
+
+			if err == nil || err.Error() != c.want {
+				t.Errorf("Migrate() error = %v, want %q", err, c.want)
+			}
+			migrateMustBeUntouched(t, db, path)
+		})
+	}
 }
 
 func TestMigrateRejectsABadOption(t *testing.T) {
@@ -341,12 +373,7 @@ func TestMigrateRejectsABadOption(t *testing.T) {
 
 	tableErrorPrefix := "dbkit: the option Table must be a plain identifier of ASCII letters, digits and " +
 		"underscores, got "
-	versionErrorPrefix := "dbkit: the option StatementsByVersion holds version 2, "
-	cases := []struct {
-		name   string
-		change func(*sqlite.Migrations)
-		want   string
-	}{
+	migrateMustReject(t, []migrateRejection{
 		{"a missing table", func(m *sqlite.Migrations) { m.Table = "" },
 			"dbkit: the option Table must name the version table"},
 		{"a table with a space", func(m *sqlite.Migrations) { m.Table = "first owner" },
@@ -388,6 +415,14 @@ func TestMigrateRejectsABadOption(t *testing.T) {
 		{"a nil Go migration", func(m *sqlite.Migrations) {
 			m.Go = []*goose.Migration{migrateGo(2, func(context.Context, *sql.Tx) error { return nil }), nil}
 		}, "dbkit: the option Go holds nil at index 1"},
+	})
+}
+
+func TestMigrateRejectsAStatementNoMigrationCanRun(t *testing.T) {
+	t.Parallel()
+
+	versionErrorPrefix := "dbkit: the option StatementsByVersion holds version 2, "
+	migrateMustReject(t, []migrateRejection{
 		{"a statement with no query", func(m *sqlite.Migrations) {
 			m.StatementsByVersion = map[int64]sqlite.VersionStatement{1: {Args: []any{int64(1)}}}
 		}, "dbkit: the option StatementsByVersion holds version 1 with an empty Query"},
@@ -398,22 +433,7 @@ func TestMigrateRejectsABadOption(t *testing.T) {
 			m.Go = []*goose.Migration{migrateGo(2, func(context.Context, *sql.Tx) error { return nil })}
 			m.StatementsByVersion = map[int64]sqlite.VersionStatement{2: {Query: "SELECT 2"}}
 		}, versionErrorPrefix + "a Go migration, but only a SQL migration runs a statement in its transaction"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			db, path := migrateOpen(t)
-			m := migrateValid()
-			c.change(&m)
-
-			err := sqlite.Migrate(t.Context(), db, m)
-
-			if err == nil || err.Error() != c.want {
-				t.Errorf("Migrate() error = %v, want %q", err, c.want)
-			}
-			migrateMustBeUntouched(t, db, path)
-		})
-	}
+	})
 }
 
 func TestMigrateRejectsAStatementBeforeItOpensTheFile(t *testing.T) {
