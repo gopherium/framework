@@ -27,6 +27,10 @@ const (
 	migrateFirstTable = "first_owner_versions"
 	// migrateSecondTable is the version table of the second owner.
 	migrateSecondTable = "second_owner_versions"
+	// migrateRecordTable is the table the statements of the migration versions write to.
+	migrateRecordTable = "recorded_versions"
+	// migrateMissingTable names a table no database of the tests holds.
+	migrateMissingTable = "missing_rows"
 )
 
 // migrateOpen returns a handle on a fresh file in a folder with every link resolved, and the file's path.
@@ -48,6 +52,47 @@ func migrateFile(up string) *fstest.MapFile {
 // migrateGo returns a Go migration of version that runs up in a transaction.
 func migrateGo(version int64, up func(ctx context.Context, tx *sql.Tx) error) *goose.Migration {
 	return goose.NewGoMigration(version, &goose.GoFunc{RunTx: up}, nil)
+}
+
+// migrateRecordStatement returns the statement that copies the first owner's row of version to migrateRecordTable.
+func migrateRecordStatement(version int64) sqlite.VersionStatement {
+	return sqlite.VersionStatement{
+		Query: "INSERT INTO " + migrateRecordTable + " (version) SELECT version_id FROM " + migrateFirstTable +
+			" WHERE version_id = ?1",
+		Args: []any{version},
+	}
+}
+
+// migrateWithStatements returns migrations 1 and 2 of the first owner, each creating a table and with a statement.
+func migrateWithStatements() sqlite.Migrations {
+	m := migrateValid()
+	m.FS = fstest.MapFS{
+		"00001_first_rows.sql":  migrateFile("CREATE TABLE first_rows (a INTEGER NOT NULL);"),
+		"00002_second_rows.sql": migrateFile("CREATE TABLE second_rows (a INTEGER NOT NULL);"),
+	}
+	m.StatementsByVersion = map[int64]sqlite.VersionStatement{1: migrateRecordStatement(1), 2: migrateRecordStatement(2)}
+	return m
+}
+
+// migrateOpenWithRecordTable returns a handle on a fresh file that holds an empty migrateRecordTable.
+func migrateOpenWithRecordTable(t *testing.T) *sql.DB {
+	t.Helper()
+	db, _ := migrateOpen(t)
+	tableQuery := "CREATE TABLE " + migrateRecordTable + " (version INTEGER NOT NULL)"
+	if _, err := db.ExecContext(t.Context(), tableQuery); err != nil {
+		t.Fatalf("create %s: %v", migrateRecordTable, err)
+	}
+	return db
+}
+
+// migrateMustRecord fails the test unless migrateRecordTable on db holds exactly the versions of want, comma separated.
+func migrateMustRecord(t *testing.T, db *sql.DB, want string) {
+	t.Helper()
+	query := "SELECT coalesce(group_concat(version ORDER BY version), '') FROM " + migrateRecordTable
+	var got string
+	if err := db.QueryRowContext(t.Context(), query).Scan(&got); err != nil || got != want {
+		t.Errorf("%s holds the versions %q, %v, want %q", migrateRecordTable, got, err, want)
+	}
 }
 
 // migrateMust runs Migrate with m on db and fails the test when it cannot.
@@ -173,10 +218,128 @@ func migrateMustBeUntouched(t *testing.T, db *sql.DB, path string) {
 	mustNotExist(t, path+".migrate.lock")
 }
 
-func TestMigrateRefusesABadOption(t *testing.T) {
+func TestMigrateRunsTheStatementOfEachVersionAfterItsRow(t *testing.T) {
 	t.Parallel()
 
-	identifier := "dbkit: the option Table must be a plain identifier of ASCII letters, digits and underscores, got "
+	db := migrateOpenWithRecordTable(t)
+
+	migrateMust(t, db, migrateWithStatements())
+
+	migrateMustVersions(t, db, migrateFirstTable, 0, 1, 2)
+	migrateMustRecord(t, db, "1,2")
+}
+
+func TestMigratePassesTheArgumentsOfAStatementInOrder(t *testing.T) {
+	t.Parallel()
+
+	db, _ := migrateOpen(t)
+	m := migrateValid()
+	m.FS = fstest.MapFS{"00001_named_rows.sql": migrateFile("CREATE TABLE named_rows (id INTEGER, name TEXT);")}
+	m.StatementsByVersion = map[int64]sqlite.VersionStatement{
+		1: {Query: "INSERT INTO named_rows (name, id) VALUES (?1, ?2)", Args: []any{"first", int64(7)}},
+	}
+
+	migrateMust(t, db, m)
+
+	var got string
+	err := db.QueryRowContext(t.Context(), "SELECT name || ' ' || id FROM named_rows").Scan(&got)
+	if err != nil || got != "first 7" {
+		t.Errorf("named_rows holds %q, %v, want %q", got, err, "first 7")
+	}
+}
+
+func TestMigrateRunsAVersionWithNoStatementAsBefore(t *testing.T) {
+	t.Parallel()
+
+	db := migrateOpenWithRecordTable(t)
+	m := migrateWithStatements()
+	delete(m.StatementsByVersion, 1)
+
+	migrateMust(t, db, m)
+
+	migrateMustVersions(t, db, migrateFirstTable, 0, 1, 2)
+	migrateMustRecord(t, db, "2")
+}
+
+func TestMigrateRunsNoStatementWithNothingPending(t *testing.T) {
+	t.Parallel()
+
+	db := migrateOpenWithRecordTable(t)
+
+	for range 2 {
+		migrateMust(t, db, migrateWithStatements())
+	}
+
+	migrateMustRecord(t, db, "1,2")
+}
+
+func TestMigrateRollsBackAVersionWhoseStatementFails(t *testing.T) {
+	t.Parallel()
+
+	db := migrateOpenWithRecordTable(t)
+	m := migrateWithStatements()
+	m.StatementsByVersion[2] = sqlite.VersionStatement{Query: "DELETE FROM " + migrateMissingTable}
+
+	err := sqlite.Migrate(t.Context(), db, m)
+
+	want := "dbkit: run the statement of version 2: SQL logic error: no such table: " + migrateMissingTable
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Migrate() error = %v, want one holding %q", err, want)
+	}
+	migrateMustVersions(t, db, migrateFirstTable, 0, 1)
+	migrateMustRecord(t, db, "1")
+	if migrateTableExists(t, db, "second_rows") {
+		t.Error("second_rows exists after the statement of its version failed, want it rolled back")
+	}
+}
+
+func TestMigrateRunsNoStatementForAMigrationThatFails(t *testing.T) {
+	t.Parallel()
+
+	db := migrateOpenWithRecordTable(t)
+	m := migrateWithStatements()
+	m.FS = fstest.MapFS{
+		"00001_first_rows.sql": migrateFile("CREATE TABLE first_rows (a INTEGER NOT NULL);"),
+		"00002_broken.sql":     migrateFile("DELETE FROM " + migrateMissingTable + ";"),
+	}
+
+	err := sqlite.Migrate(t.Context(), db, m)
+
+	var partial *goose.PartialError
+	if !errors.As(err, &partial) || strings.Contains(err.Error(), "dbkit: run the statement") {
+		t.Errorf("Migrate() error = %v, want goose's partial error of the migration itself", err)
+	}
+	migrateMustVersions(t, db, migrateFirstTable, 0, 1)
+	migrateMustRecord(t, db, "1")
+}
+
+func TestMigrateRunsNoStatementForAVersionWhoseRowFails(t *testing.T) {
+	t.Parallel()
+
+	db := migrateOpenWithRecordTable(t)
+	migrateMust(t, db, migrateValid())
+	triggerQuery := "CREATE TRIGGER one_version_only BEFORE INSERT ON " + migrateFirstTable +
+		" WHEN NEW.version_id > 1 BEGIN SELECT RAISE(ABORT, 'one version only'); END"
+	if _, err := db.ExecContext(t.Context(), triggerQuery); err != nil {
+		t.Fatalf("limit %s to version 1: %v", migrateFirstTable, err)
+	}
+
+	err := sqlite.Migrate(t.Context(), db, migrateWithStatements())
+
+	if err == nil || !strings.Contains(err.Error(), "one version only") ||
+		strings.Contains(err.Error(), "dbkit: run the statement") {
+		t.Errorf("Migrate() error = %v, want the error of the version row", err)
+	}
+	migrateMustVersions(t, db, migrateFirstTable, 0, 1)
+	migrateMustRecord(t, db, "")
+}
+
+func TestMigrateRejectsABadOption(t *testing.T) {
+	t.Parallel()
+
+	tableErrorPrefix := "dbkit: the option Table must be a plain identifier of ASCII letters, digits and " +
+		"underscores, got "
+	versionErrorPrefix := "dbkit: the option StatementsByVersion holds version 2, "
 	cases := []struct {
 		name   string
 		change func(*sqlite.Migrations)
@@ -185,33 +348,33 @@ func TestMigrateRefusesABadOption(t *testing.T) {
 		{"a missing table", func(m *sqlite.Migrations) { m.Table = "" },
 			"dbkit: the option Table must name the version table"},
 		{"a table with a space", func(m *sqlite.Migrations) { m.Table = "first owner" },
-			identifier + `"first owner"`},
+			tableErrorPrefix + `"first owner"`},
 		{"a table with a schema", func(m *sqlite.Migrations) { m.Table = "main.first_owner_versions" },
-			identifier + `"main.first_owner_versions"`},
+			tableErrorPrefix + `"main.first_owner_versions"`},
 		{"a quoted table", func(m *sqlite.Migrations) { m.Table = `"first_owner_versions"` },
-			identifier + `"\"first_owner_versions\""`},
+			tableErrorPrefix + `"\"first_owner_versions\""`},
 		{"a table that starts with a digit", func(m *sqlite.Migrations) { m.Table = "1_owner_versions" },
-			identifier + `"1_owner_versions"`},
+			tableErrorPrefix + `"1_owner_versions"`},
 		{"a table with a hyphen", func(m *sqlite.Migrations) { m.Table = "first-owner-versions" },
-			identifier + `"first-owner-versions"`},
+			tableErrorPrefix + `"first-owner-versions"`},
 		{"a table with a letter outside ASCII", func(m *sqlite.Migrations) { m.Table = "versión" },
-			identifier + `"versión"`},
+			tableErrorPrefix + `"versión"`},
 		{"a table with a trailing newline", func(m *sqlite.Migrations) { m.Table = "first_owner_versions\n" },
-			identifier + `"first_owner_versions\n"`},
+			tableErrorPrefix + `"first_owner_versions\n"`},
 		{"a table named by the keyword order", func(m *sqlite.Migrations) { m.Table = "order" },
-			identifier + `"order"`},
+			tableErrorPrefix + `"order"`},
 		{"a table named by a keyword in upper case", func(m *sqlite.Migrations) { m.Table = "GROUP" },
-			identifier + `"GROUP"`},
+			tableErrorPrefix + `"GROUP"`},
 		{"a table named by a keyword in mixed case", func(m *sqlite.Migrations) { m.Table = "Table" },
-			identifier + `"Table"`},
+			tableErrorPrefix + `"Table"`},
 		{"a table named by the keyword values", func(m *sqlite.Migrations) { m.Table = "values" },
-			identifier + `"values"`},
+			tableErrorPrefix + `"values"`},
 		{"a table named by a keyword SQLite also reads as a name", func(m *sqlite.Migrations) { m.Table = "key" },
-			identifier + `"key"`},
+			tableErrorPrefix + `"key"`},
 		{"a table with the reserved prefix", func(m *sqlite.Migrations) { m.Table = "sqlite_versions" },
-			identifier + `"sqlite_versions"`},
+			tableErrorPrefix + `"sqlite_versions"`},
 		{"a table with the reserved prefix in mixed case", func(m *sqlite.Migrations) { m.Table = "SQLite_Versions" },
-			identifier + `"SQLite_Versions"`},
+			tableErrorPrefix + `"SQLite_Versions"`},
 		{"a missing lock wait", func(m *sqlite.Migrations) { m.LockWait = 0 },
 			"dbkit: the option LockWait must stand above zero, got 0s"},
 		{"a negative lock wait", func(m *sqlite.Migrations) { m.LockWait = -time.Millisecond },
@@ -223,6 +386,16 @@ func TestMigrateRefusesABadOption(t *testing.T) {
 		{"a nil Go migration", func(m *sqlite.Migrations) {
 			m.Go = []*goose.Migration{migrateGo(2, func(context.Context, *sql.Tx) error { return nil }), nil}
 		}, "dbkit: the option Go holds nil at index 1"},
+		{"a statement with no query", func(m *sqlite.Migrations) {
+			m.StatementsByVersion = map[int64]sqlite.VersionStatement{1: {Args: []any{int64(1)}}}
+		}, "dbkit: the option StatementsByVersion holds version 1 with an empty Query"},
+		{"a statement for a version no migration has", func(m *sqlite.Migrations) {
+			m.StatementsByVersion = map[int64]sqlite.VersionStatement{1: {Query: "SELECT 1"}, 2: {Query: "SELECT 2"}}
+		}, versionErrorPrefix + "which no migration has"},
+		{"a statement for a Go migration", func(m *sqlite.Migrations) {
+			m.Go = []*goose.Migration{migrateGo(2, func(context.Context, *sql.Tx) error { return nil })}
+			m.StatementsByVersion = map[int64]sqlite.VersionStatement{2: {Query: "SELECT 2"}}
+		}, versionErrorPrefix + "a Go migration, but only a SQL migration runs a statement in its transaction"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -241,7 +414,28 @@ func TestMigrateRefusesABadOption(t *testing.T) {
 	}
 }
 
-func TestMigrateRefusesANilHandle(t *testing.T) {
+func TestMigrateRejectsAStatementBeforeItOpensTheFile(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "absent.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("Open() error = %v, want nil", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	m := migrateValid()
+	m.StatementsByVersion = map[int64]sqlite.VersionStatement{2: {Query: "SELECT 2"}}
+
+	err = sqlite.Migrate(t.Context(), db, m)
+
+	want := "dbkit: the option StatementsByVersion holds version 2, which no migration has"
+	if err == nil || err.Error() != want {
+		t.Errorf("Migrate() error = %v, want %q", err, want)
+	}
+	mustNotExist(t, path)
+}
+
+func TestMigrateRejectsANilHandle(t *testing.T) {
 	t.Parallel()
 
 	err := sqlite.Migrate(t.Context(), nil, migrateValid())
@@ -265,10 +459,10 @@ type migrateMarker struct {
 	name string
 	// file is the text of the SQL migration.
 	file string
-	// refused reports that Migrate refuses the file.
-	refused bool
-	// outside reports that goose itself runs the file outside a transaction.
-	outside bool
+	// isRejected reports that Migrate rejects the file.
+	isRejected bool
+	// runsOutsideTransaction reports that goose itself runs the file outside a transaction.
+	runsOutsideTransaction bool
 }
 
 // migrateMarkers holds every spelling of the marker goose reads and lines that only look like one.
@@ -311,15 +505,15 @@ func migrateGooseOutside(t *testing.T, fsys fstest.MapFS) bool {
 	return err == nil
 }
 
-func TestRunnerRefusesANoTransactionFile(t *testing.T) {
+func TestRunnerRejectsANoTransactionFile(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range migrateMarkers {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			fsys := fstest.MapFS{migrateMarkedName: &fstest.MapFile{Data: []byte(c.file)}}
-			if got := migrateGooseOutside(t, fsys); got != c.outside {
-				t.Fatalf("goose runs the file outside a transaction = %v, want %v", got, c.outside)
+			if got := migrateGooseOutside(t, fsys); got != c.runsOutsideTransaction {
+				t.Fatalf("goose runs the file outside a transaction = %v, want %v", got, c.runsOutsideTransaction)
 			}
 			db, path := migrateOpen(t)
 			m := migrateValid()
@@ -330,12 +524,12 @@ func TestRunnerRefusesANoTransactionFile(t *testing.T) {
 			want := "dbkit: the SQL migration " + migrateMarkedName +
 				" is marked NO TRANSACTION, and Migrate runs every SQL migration in one transaction"
 			switch {
-			case c.refused && (err == nil || err.Error() != want):
+			case c.isRejected && (err == nil || err.Error() != want):
 				t.Errorf("Migrate() error = %v, want %q", err, want)
-			case c.refused:
+			case c.isRejected:
 				migrateMustBeUntouched(t, db, path)
 			case err == nil || strings.Contains(err.Error(), "marked NO TRANSACTION"):
-				t.Errorf("Migrate() error = %v, want goose's own error with the file never refused", err)
+				t.Errorf("Migrate() error = %v, want goose's own error with the file never rejected", err)
 			}
 		})
 	}
@@ -399,7 +593,7 @@ func TestMigrateKeepsTheGooseGuardOfOneConnection(t *testing.T) {
 	migrateMustVersions(t, db, migrateFirstTable, 0)
 }
 
-func TestMigrateRefusesASQLMigrationItCannotRead(t *testing.T) {
+func TestMigrateRejectsASQLMigrationItCannotRead(t *testing.T) {
 	t.Parallel()
 
 	db, path := migrateOpen(t)
@@ -428,7 +622,7 @@ func (migrateUnlistable) Glob(string) ([]string, error) {
 	return nil, errMigrateList
 }
 
-func TestMigrateRefusesAFileSystemItCannotList(t *testing.T) {
+func TestMigrateRejectsAFileSystemItCannotList(t *testing.T) {
 	t.Parallel()
 
 	db, path := migrateOpen(t)
@@ -444,7 +638,7 @@ func TestMigrateRefusesAFileSystemItCannotList(t *testing.T) {
 	migrateMustBeUntouched(t, db, path)
 }
 
-func TestMigrateRefusesAHandleWithNoFile(t *testing.T) {
+func TestMigrateRejectsAHandleWithNoFile(t *testing.T) {
 	t.Parallel()
 
 	db, err := sql.Open("sqlite", ":memory:")
@@ -531,13 +725,13 @@ func migrateRegisterGlobally(t *testing.T) {
 	t.Cleanup(goose.ResetGlobalMigrations)
 }
 
-// migrateGlobalTableExists reports whether the table of the global migration exists on db.
-func migrateGlobalTableExists(t *testing.T, db *sql.DB) bool {
+// migrateTableExists reports whether the table named name exists on db.
+func migrateTableExists(t *testing.T, db *sql.DB, name string) bool {
 	t.Helper()
 	var n int64
 	lookup := "SELECT count(*) FROM sqlite_schema WHERE name = ?"
-	if err := db.QueryRowContext(t.Context(), lookup, migrateGlobalTable).Scan(&n); err != nil {
-		t.Fatalf("look for %s: %v", migrateGlobalTable, err)
+	if err := db.QueryRowContext(t.Context(), lookup, name).Scan(&n); err != nil {
+		t.Fatalf("look for %s: %v", name, err)
 	}
 	return n == 1
 }
@@ -552,14 +746,14 @@ func TestRunnerIgnoresTheGlobalRegistry(t *testing.T) {
 	if _, err := provider.Up(t.Context()); err != nil {
 		t.Fatalf("Up() error = %v, want nil", err)
 	}
-	if !migrateGlobalTableExists(t, control) {
+	if !migrateTableExists(t, control, migrateGlobalTable) {
 		t.Fatalf("a plain goose provider left %s absent, want the global migration registered", migrateGlobalTable)
 	}
 	db, _ := migrateOpen(t)
 
 	migrateMust(t, db, migrateValid())
 
-	if migrateGlobalTableExists(t, db) {
+	if migrateTableExists(t, db, migrateGlobalTable) {
 		t.Errorf("Migrate() created %s, want the global registry ignored", migrateGlobalTable)
 	}
 	migrateMustVersions(t, db, migrateFirstTable, 0, 1)

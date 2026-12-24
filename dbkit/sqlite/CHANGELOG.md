@@ -10,6 +10,10 @@ Releases of this module are tagged `dbkit/sqlite/vX.Y.Z`.
 
 ## [Unreleased]
 
+### Added
+
+- `Migrations.StatementsByVersion`, a statement for each SQL migration version, which `Migrate` runs in the version's own transaction.
+
 ### Changed
 
 - The module needs Go 1.27.5.
