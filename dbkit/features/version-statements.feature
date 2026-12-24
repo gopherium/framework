@@ -12,7 +12,6 @@ Feature: A statement in the transaction of each migration version
   marked NO TRANSACTION whether or not it has a statement. The
   statements here write their version to the table recorded_versions.
 
-  @wip
   Scenario: Each version runs its statement as it commits
     Given a database that holds the table "recorded_versions"
     And the owner's SQL migrations 1 and 2, which each create a table
@@ -22,7 +21,6 @@ Feature: A statement in the transaction of each migration version
     And the version table holds the versions 1 and 2
     And "recorded_versions" holds the numbers 1 and 2
 
-  @wip
   Scenario: A run with no statements applies the migrations as it did before
     Given a database that holds the table "recorded_versions"
     And the owner's SQL migrations 1 and 2, which each create a table
@@ -31,7 +29,6 @@ Feature: A statement in the transaction of each migration version
     And the version table holds the versions 1 and 2
     And "recorded_versions" holds no number
 
-  @wip
   Scenario: A version with no statement runs as it did before
     Given a database that holds the table "recorded_versions"
     And the owner's SQL migrations 1 and 2, which each create a table
@@ -41,7 +38,6 @@ Feature: A statement in the transaction of each migration version
     And the version table holds the versions 1 and 2
     And "recorded_versions" holds the number 2 alone
 
-  @wip
   Scenario: A migration that fails leaves its statement unrun and keeps the statements of the versions before it
     Given a database that holds the table "recorded_versions"
     And the owner's SQL migrations 1 and 2, which each create a table
@@ -52,7 +48,6 @@ Feature: A statement in the transaction of each migration version
     And the version table holds the versions 1 and 2
     And "recorded_versions" holds the numbers 1 and 2
 
-  @wip
   Scenario: A statement that fails rolls back the migration and the row of its version
     Given a database that holds the table "recorded_versions"
     And the owner's SQL migrations 1 and 2, which each create a table
@@ -64,7 +59,6 @@ Feature: A statement in the transaction of each migration version
     And the database holds no table of the migration 2
     And "recorded_versions" holds the number 1 alone
 
-  @wip
   Scenario: A run with nothing pending runs no statement
     Given a database that holds the table "recorded_versions"
     And the owner's SQL migrations 1 and 2, which each create a table
@@ -74,7 +68,6 @@ Feature: A statement in the transaction of each migration version
     Then Migrate returns no error
     And "recorded_versions" holds the numbers 1 and 2, once each
 
-  @wip
   Scenario: A new version runs its own statement alone
     Given a database that holds the table "recorded_versions"
     And the owner's SQL migration 1, which creates a table
@@ -87,7 +80,6 @@ Feature: A statement in the transaction of each migration version
     And the version table holds the versions 1 and 2
     And "recorded_versions" holds the numbers 1 and 2, once each
 
-  @wip
   Scenario: Migrate rejects a statement for a version no migration has before it runs anything
     Given a database that holds the table "recorded_versions"
     And the owner's SQL migration 1, which creates a table
@@ -97,7 +89,6 @@ Feature: A statement in the transaction of each migration version
     And the database holds no version table
     And the database holds no table of the migration 1
 
-  @wip
   Scenario: Migrate rejects a statement for a Go migration before it runs anything
     Given a database that holds the table "recorded_versions"
     And the owner's SQL migration 1, which creates a table
@@ -108,7 +99,7 @@ Feature: A statement in the transaction of each migration version
     And the database holds no version table
     And the database holds no table of the migration 1
 
-  @wip @postgres-only
+  @postgres-only
   Scenario: Migrate rejects a statement for a SQL migration marked NO TRANSACTION before it runs anything
     Given a database that holds the table "recorded_versions"
     And the owner's SQL migration 1, which creates a table
