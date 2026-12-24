@@ -43,9 +43,9 @@ func runFeature(t *testing.T, path string, initialize func(*godog.ScenarioContex
 }
 
 func TestVersionStatementsOnPostgreSQL(t *testing.T) {
-	runFeature(t, "version-statements.feature", initializeVersionStatements(postgresEngine{t: t}))
+	runFeature(t, "version-statements.feature", initializeVersionStatements(t, postgresEngine{}))
 }
 
 func TestVersionStatementsOnSQLite(t *testing.T) {
-	runFeature(t, "version-statements.feature", initializeVersionStatements(sqliteEngine{t: t}), postgresOnlyTag)
+	runFeature(t, "version-statements.feature", initializeVersionStatements(t, sqliteEngine{}), postgresOnlyTag)
 }

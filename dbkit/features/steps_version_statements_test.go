@@ -70,8 +70,8 @@ var (
 
 // engine is a database engine the scenarios run on.
 type engine interface {
-	// open returns a handle on a fresh database of the engine, closed when the test ends.
-	open() (*sql.DB, error)
+	// open returns a handle on a fresh database of the engine, closed when t ends, and must run on the goroutine of t.
+	open(t *testing.T) *sql.DB
 	// migrate runs the Migrate of the engine on db with the migrations of owner.
 	migrate(ctx context.Context, db *sql.DB, owner ownerMigrations) error
 	// firstPlaceholder returns the placeholder of the first argument of a statement.
@@ -81,24 +81,21 @@ type engine interface {
 }
 
 // postgresEngine runs the scenarios on fresh databases of the server DBKIT_TEST_POSTGRES_URL names.
-type postgresEngine struct {
-	// t is the test whose end drops each database.
-	t *testing.T
-}
+type postgresEngine struct{}
 
-// open returns a handle on a fresh empty database of the test server, closed when the test ends.
-func (e postgresEngine) open() (*sql.DB, error) {
+// open returns a handle on a fresh empty database of the test server, closed when t ends.
+func (postgresEngine) open(t *testing.T) *sql.DB {
+	t.Helper()
 	server := os.Getenv(serverVariable)
 	if err := pgtest.CheckAddress(server); err != nil {
-		return nil, fmt.Errorf("dbkit: the tests need %s, the address of a PostgreSQL server pgtest takes: %w",
-			serverVariable, err)
+		t.Fatalf("dbkit: the tests need %s, the address of a PostgreSQL server pgtest takes: %v", serverVariable, err)
 	}
-	handle, err := postgres.Open(pgtest.New(e.t, server, emptyMigrator), postgres.Options{MaxConns: postgresMaxConns})
+	handle, err := postgres.Open(pgtest.New(t, server, emptyMigrator), postgres.Options{MaxConns: postgresMaxConns})
 	if err != nil {
-		return nil, err
+		t.Fatalf("dbkit: open a test database: %v", err)
 	}
-	e.t.Cleanup(func() { closeAtEnd(e.t, handle) })
-	return handle.DB, nil
+	t.Cleanup(func() { closeAtEnd(t, handle) })
+	return handle.DB
 }
 
 // migrate runs the PostgreSQL Migrate on db with the migrations of owner.
@@ -122,20 +119,18 @@ func (postgresEngine) tableLookup() string {
 }
 
 // sqliteEngine runs the scenarios on fresh SQLite files in folders of a test.
-type sqliteEngine struct {
-	// t is the test whose end removes each file.
-	t *testing.T
-}
+type sqliteEngine struct{}
 
-// open returns a handle on a fresh SQLite file, closed when the test ends.
-func (e sqliteEngine) open() (*sql.DB, error) {
-	return sqlitetest.Open(e.t, sqlite.Options{
+// open returns a handle on a fresh SQLite file, closed when t ends.
+func (sqliteEngine) open(t *testing.T) *sql.DB {
+	t.Helper()
+	return sqlitetest.Open(t, sqlite.Options{
 		BusyTimeout: sqliteBusyTimeout,
 		BusyPoll:    sqliteBusyPoll,
 		CacheSize:   sqliteCacheSize,
 		MaxConns:    sqliteMaxConns,
 		Synchronous: sqlite.SynchronousNormal,
-	}), nil
+	})
 }
 
 // migrate runs the SQLite Migrate on db with the migrations of owner.
@@ -241,14 +236,9 @@ func numbersOf(list string) ([]int64, error) {
 	return numbers, nil
 }
 
-// openDatabaseWithTable opens a fresh database of the scenario's engine and creates table in it.
-func (w *versionStatementsWorld) openDatabaseWithTable(ctx context.Context, table string) error {
-	db, err := w.engine.open()
-	if err != nil {
-		return err
-	}
-	w.db = db
-	if _, err := db.ExecContext(ctx, "CREATE TABLE "+table+" (version integer NOT NULL)"); err != nil {
+// createTable creates table in the scenario's database.
+func (w *versionStatementsWorld) createTable(ctx context.Context, table string) error {
+	if _, err := w.db.ExecContext(ctx, "CREATE TABLE "+table+" (version integer NOT NULL)"); err != nil {
 		return fmt.Errorf("create the table %s: %w", table, err)
 	}
 	return nil
@@ -432,11 +422,15 @@ func (w *versionStatementsWorld) checkNoMigrationTable(ctx context.Context, vers
 	return w.checkNoTable(ctx, migrationTable(version))
 }
 
-// initializeVersionStatements returns the initializer of the version statement steps, each scenario on its engine.
-func initializeVersionStatements(scenarioEngine engine) func(*godog.ScenarioContext) {
+// initializeVersionStatements returns the initializer of the steps, each scenario on a fresh database of its engine.
+func initializeVersionStatements(t *testing.T, scenarioEngine engine) func(*godog.ScenarioContext) {
 	return func(sc *godog.ScenarioContext) {
-		w := &versionStatementsWorld{engine: scenarioEngine, owner: ownerMigrations{files: fstest.MapFS{}}}
-		sc.Step(`^a database that holds the table "([^"]*)"$`, w.openDatabaseWithTable)
+		w := &versionStatementsWorld{
+			engine: scenarioEngine,
+			db:     scenarioEngine.open(t),
+			owner:  ownerMigrations{files: fstest.MapFS{}},
+		}
+		sc.Step(`^a database that holds the table "([^"]*)"$`, w.createTable)
 		sc.Step(`^the owner's SQL migrations? `+numberList+`, which (?:creates|each create) a table$`,
 			w.addTableMigrations)
 		sc.Step(`^the owner adds the SQL migration (\d+), which creates a table$`, w.addTableMigrations)
