@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,6 +27,16 @@ type Migrations struct {
 	FS fs.FS
 	// Go are the owner's Go migrations, each built with goose.NewGoMigration.
 	Go []*goose.Migration
+	// StatementsByVersion are the statements by SQL migration version, each run in the transaction of its version.
+	StatementsByVersion map[int64]VersionStatement
+}
+
+// VersionStatement is a statement Migrate runs in the transaction of one SQL migration version.
+type VersionStatement struct {
+	// Query is the SQL text, with placeholders such as $1 and $2.
+	Query string
+	// Args are the values of the placeholders of Query, in order.
+	Args []any
 }
 
 var (
@@ -45,7 +56,7 @@ var (
 		"trailing", "true", "union", "unique", "user", "using", "variadic", "verbose", "when", "where", "window",
 		"with",
 	}
-	// errNoHandle refuses a nil handle.
+	// errNoHandle rejects a nil handle.
 	errNoHandle = errors.New("dbkit: Migrate needs a database handle, got nil")
 )
 
@@ -56,7 +67,7 @@ const (
 	systemPrefix = "pg_"
 )
 
-// check returns the error for the first option Migrate refuses.
+// check returns the error for the first option Migrate rejects before it reads the migrations.
 func (m Migrations) check() error {
 	switch {
 	case m.Table == "":
@@ -69,6 +80,55 @@ func (m Migrations) check() error {
 		return fmt.Errorf("dbkit: the option Go holds nil at index %d", i)
 	}
 	return nil
+}
+
+// checkStatements returns the error for the first statement of m that no migration of sources can run.
+func (m Migrations) checkStatements(sources []*goose.Source) error {
+	for _, version := range slices.Sorted(maps.Keys(m.StatementsByVersion)) {
+		i := slices.IndexFunc(sources, func(source *goose.Source) bool { return source.Version == version })
+		switch {
+		case m.StatementsByVersion[version].Query == "":
+			return fmt.Errorf("dbkit: the option StatementsByVersion holds version %d with an empty Query", version)
+		case i < 0:
+			return fmt.Errorf("dbkit: the option StatementsByVersion holds version %d, which no migration has", version)
+		}
+		if err := m.checkStatementSource(sources[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkStatementSource returns the error for a source that is no SQL migration goose runs in a transaction.
+func (m Migrations) checkStatementSource(source *goose.Source) error {
+	if source.Type != goose.TypeSQL {
+		return fmt.Errorf("dbkit: the option StatementsByVersion holds version %d, a Go migration, "+
+			"but only a SQL migration runs a statement in its transaction", source.Version)
+	}
+	text, err := fs.ReadFile(m.FS, source.Path)
+	if err != nil {
+		return fmt.Errorf("dbkit: read the SQL migration %s: %w", source.Path, err)
+	}
+	if isMarkedNoTransaction(string(text)) {
+		return fmt.Errorf("dbkit: the option StatementsByVersion holds version %d, "+
+			"whose SQL migration %s is marked NO TRANSACTION", source.Version, source.Path)
+	}
+	return nil
+}
+
+// isMarkedNoTransaction reports whether text holds a line goose reads as its NO TRANSACTION annotation.
+func isMarkedNoTransaction(text string) bool {
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "--") || !strings.Contains(line, "+goose") {
+			continue
+		}
+		annotation := strings.Replace(strings.ReplaceAll(line, "--", ""), "+goose", "", 1)
+		if strings.EqualFold(strings.TrimSpace(annotation), "NO TRANSACTION") {
+			return true
+		}
+	}
+	return false
 }
 
 // plainTable reports whether table is a plain name with no reserved keyword as a part and no system prefix on a schema.
@@ -102,14 +162,53 @@ func (s schemaStore) CreateVersionTable(ctx context.Context, db database.DBTxCon
 	return s.StoreExtender.CreateVersionTable(ctx, db)
 }
 
-// storeOf returns goose's own PostgreSQL store of table, wrapped in a schemaStore when table names a schema.
-func storeOf(table string) database.Store {
-	store := must(database.NewStore(database.DialectPostgres, table))
-	schema, _, qualified := strings.Cut(table, ".")
-	if !qualified {
-		return store
+// statementStore is a store of the version table that runs the statement of each version after the version's row.
+type statementStore struct {
+	// StoreExtender is the store that writes the rows of the version table.
+	database.StoreExtender
+	// statementsByVersion are the statements by SQL migration version.
+	statementsByVersion map[int64]VersionStatement
+}
+
+// Insert writes the row of the version of req on db, then runs the statement of the version on db.
+func (s statementStore) Insert(ctx context.Context, db database.DBTxConn, req database.InsertRequest) error {
+	if err := s.StoreExtender.Insert(ctx, db, req); err != nil {
+		return err
 	}
-	return schemaStore{StoreExtender: store.(database.StoreExtender), schema: schema}
+	statement, hasStatement := s.statementsByVersion[req.Version]
+	if !hasStatement {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, statement.Query, statement.Args...); err != nil {
+		return fmt.Errorf("dbkit: run the statement of version %d: %w", req.Version, err)
+	}
+	return nil
+}
+
+// storeOf returns goose's own PostgreSQL store of the version table of m, which runs the statements of m.
+func storeOf(m Migrations) database.Store {
+	store := must(database.NewStore(database.DialectPostgres, m.Table)).(database.StoreExtender)
+	if schema, _, isQualified := strings.Cut(m.Table, "."); isQualified {
+		store = schemaStore{StoreExtender: store, schema: schema}
+	}
+	return statementStore{StoreExtender: store, statementsByVersion: m.StatementsByVersion}
+}
+
+// providerOf returns goose's runner of m on db, or the error for a statement of m its version cannot run.
+func providerOf(db *sql.DB, m Migrations) (*goose.Provider, error) {
+	provider, err := goose.NewProvider(goose.DialectCustom, db, m.FS,
+		goose.WithStore(storeOf(m)),
+		goose.WithDisableGlobalRegistry(true),
+		goose.WithGoMigrations(m.Go...),
+		goose.WithSessionLocker(must(lock.NewPostgresSessionLocker())),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("dbkit: build the migration runner of %s: %w", m.Table, err)
+	}
+	if err := m.checkStatements(provider.ListSources()); err != nil {
+		return nil, err
+	}
+	return provider, nil
 }
 
 // Migrate applies every pending migration of m to db under goose's advisory lock, creating an absent schema of Table.
@@ -120,14 +219,9 @@ func Migrate(ctx context.Context, db *sql.DB, m Migrations) error {
 	if err := m.check(); err != nil {
 		return err
 	}
-	provider, err := goose.NewProvider(goose.DialectCustom, db, m.FS,
-		goose.WithStore(storeOf(m.Table)),
-		goose.WithDisableGlobalRegistry(true),
-		goose.WithGoMigrations(m.Go...),
-		goose.WithSessionLocker(must(lock.NewPostgresSessionLocker())),
-	)
+	provider, err := providerOf(db, m)
 	if err != nil {
-		return fmt.Errorf("dbkit: build the migration runner of %s: %w", m.Table, err)
+		return err
 	}
 	if _, err := provider.Up(ctx); err != nil {
 		return fmt.Errorf("dbkit: run the migrations of %s: %w", m.Table, err)

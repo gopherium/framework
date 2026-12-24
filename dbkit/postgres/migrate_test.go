@@ -37,10 +37,14 @@ const (
 	migrateRolePassword = "role-password"
 	// migrateGlobalTable is the table the Go migration in goose's global registry creates.
 	migrateGlobalTable = "global_registry_rows"
+	// migrateRecordTable is the table the statements of the migration versions write to.
+	migrateRecordTable = "recorded_versions"
+	// migrateMissingTable names a table no database of the tests holds.
+	migrateMissingTable = "missing_rows"
 	// migrateAwaitPoll is how often a test looks for the runner in pg_stat_activity.
 	migrateAwaitPoll = 10 * time.Millisecond
-	// migrateNotPlain starts the error of every Table that is no plain table name.
-	migrateNotPlain = "dbkit: the option Table must be a lowercase plain identifier of at most 63 bytes, " +
+	// migrateTableErrorPrefix starts the error of every Table that is no plain table name.
+	migrateTableErrorPrefix = "dbkit: the option Table must be a lowercase plain identifier of at most 63 bytes, " +
 		"alone or after a schema and a dot, got "
 )
 
@@ -69,6 +73,48 @@ func migrateSecondValid() postgres.Migrations {
 		FS: fstest.MapFS{
 			"00001_second_rows.sql": migrateFile("CREATE TABLE " + migrateSecondSchema + ".rows (a integer NOT NULL);"),
 		},
+	}
+}
+
+// migrateRecordStatement returns the statement that copies the row of version in table to migrateRecordTable.
+func migrateRecordStatement(version int64, table string) postgres.VersionStatement {
+	return postgres.VersionStatement{
+		Query: "INSERT INTO " + migrateRecordTable + " (version) SELECT version_id FROM " + table + " WHERE version_id = $1",
+		Args:  []any{version},
+	}
+}
+
+// migrateWithStatements returns migrations 1 and 2 of the first owner, each creating a table and with a statement.
+func migrateWithStatements() postgres.Migrations {
+	return postgres.Migrations{
+		Table: migrateFirstTable,
+		FS: fstest.MapFS{
+			"00001_first_rows.sql":  migrateFile("CREATE TABLE first_rows (a integer NOT NULL);"),
+			"00002_second_rows.sql": migrateFile("CREATE TABLE second_rows (a integer NOT NULL);"),
+		},
+		StatementsByVersion: map[int64]postgres.VersionStatement{
+			1: migrateRecordStatement(1, migrateFirstTable),
+			2: migrateRecordStatement(2, migrateFirstTable),
+		},
+	}
+}
+
+// migrateOpenWithRecordTable returns a handle on a fresh database that holds an empty migrateRecordTable.
+func migrateOpenWithRecordTable(t *testing.T) *sql.DB {
+	t.Helper()
+	db := openFreshHandle(t, openSmallestCap).DB
+	if _, err := db.ExecContext(t.Context(), "CREATE TABLE "+migrateRecordTable+" (version bigint NOT NULL)"); err != nil {
+		t.Fatalf("create %s: %v", migrateRecordTable, err)
+	}
+	return db
+}
+
+// migrateMustRecord fails the test unless migrateRecordTable on db holds exactly the versions of want, comma separated.
+func migrateMustRecord(t *testing.T, db *sql.DB, want string) {
+	t.Helper()
+	query := "SELECT coalesce(string_agg(version::text, ',' ORDER BY version), '') FROM " + migrateRecordTable
+	if got := migrateMustRead[string](t, db, query); got != want {
+		t.Errorf("%s holds the versions %q, want %q", migrateRecordTable, got, want)
 	}
 }
 
@@ -324,10 +370,165 @@ func TestTwoRunsAtOnceCreateTheSchemaAndApplyEveryMigrationOnce(t *testing.T) {
 	}
 }
 
-func TestMigrateRefusesABadOption(t *testing.T) {
+func TestMigrateRunsTheStatementOfEachVersionInItsTransactionAfterItsRow(t *testing.T) {
 	t.Parallel()
 
-	identifier := migrateNotPlain
+	db := migrateOpenWithRecordTable(t)
+
+	migrateMust(t, db, migrateWithStatements())
+
+	migrateMustVersions(t, db, migrateFirstTable, 0, 1, 2)
+	migrateMustRecord(t, db, "1,2")
+	sameTransactionQuery := "SELECT count(*) FROM " + migrateRecordTable + " AS record JOIN " + migrateFirstTable +
+		" AS applied ON applied.version_id = record.version WHERE applied.xmin = record.xmin"
+	if got := migrateMustRead[int64](t, db, sameTransactionQuery); got != 2 {
+		t.Errorf("%d statements ran in the transaction of their version, want 2", got)
+	}
+}
+
+func TestMigrateRunsTheStatementsOfATableInASchema(t *testing.T) {
+	t.Parallel()
+
+	db := migrateOpenWithRecordTable(t)
+	m := migrateSecondValid()
+	m.StatementsByVersion = map[int64]postgres.VersionStatement{1: migrateRecordStatement(1, migrateSecondTable)}
+
+	migrateMust(t, db, m)
+
+	migrateMustVersions(t, db, migrateSecondTable, 0, 1)
+	migrateMustRecord(t, db, "1")
+}
+
+func TestMigratePassesTheArgumentsOfAStatementInOrder(t *testing.T) {
+	t.Parallel()
+
+	db := openFreshHandle(t, openSmallestCap).DB
+	m := migrateValid()
+	m.FS = fstest.MapFS{"00001_named_rows.sql": migrateFile("CREATE TABLE named_rows (id bigint, name text);")}
+	m.StatementsByVersion = map[int64]postgres.VersionStatement{
+		1: {Query: "INSERT INTO named_rows (name, id) VALUES ($1, $2)", Args: []any{"first", int64(7)}},
+	}
+
+	migrateMust(t, db, m)
+
+	if got := migrateMustRead[string](t, db, "SELECT name || ' ' || id FROM named_rows"); got != "first 7" {
+		t.Errorf("named_rows holds %q, want %q", got, "first 7")
+	}
+}
+
+func TestMigrateRunsAVersionWithNoStatementAsBefore(t *testing.T) {
+	t.Parallel()
+
+	db := migrateOpenWithRecordTable(t)
+	m := migrateWithStatements()
+	delete(m.StatementsByVersion, 1)
+
+	migrateMust(t, db, m)
+
+	migrateMustVersions(t, db, migrateFirstTable, 0, 1, 2)
+	migrateMustRecord(t, db, "2")
+}
+
+func TestMigrateRunsAFileMarkedNoTransactionThatHasNoStatement(t *testing.T) {
+	t.Parallel()
+
+	db := migrateOpenWithRecordTable(t)
+	m := migrateWithStatements()
+	m.FS = fstest.MapFS{
+		"00001_first_rows.sql": migrateFile("CREATE TABLE first_rows (a integer NOT NULL);"),
+		"00002_first_index.sql": migrateFile("-- +goose NO TRANSACTION\n" +
+			"CREATE INDEX CONCURRENTLY first_index ON first_rows (a);"),
+	}
+	delete(m.StatementsByVersion, 2)
+
+	migrateMust(t, db, m)
+
+	migrateMustVersions(t, db, migrateFirstTable, 0, 1, 2)
+	migrateMustRecord(t, db, "1")
+	if !migrateTableExists(t, db, "first_index") {
+		t.Error("first_index is absent, want the file marked NO TRANSACTION applied")
+	}
+}
+
+func TestMigrateRunsNoStatementWithNothingPending(t *testing.T) {
+	t.Parallel()
+
+	db := migrateOpenWithRecordTable(t)
+
+	for range 2 {
+		migrateMust(t, db, migrateWithStatements())
+	}
+
+	migrateMustRecord(t, db, "1,2")
+}
+
+func TestMigrateRollsBackAVersionWhoseStatementFails(t *testing.T) {
+	t.Parallel()
+
+	db := migrateOpenWithRecordTable(t)
+	m := migrateWithStatements()
+	m.StatementsByVersion[2] = postgres.VersionStatement{Query: "DELETE FROM " + migrateMissingTable}
+
+	err := postgres.Migrate(t.Context(), db, m)
+
+	var serverErr *pgconn.PgError
+	want := "dbkit: run the statement of version 2: "
+	if !errors.As(err, &serverErr) || serverErr.Code != "42P01" || !strings.Contains(err.Error(), want) {
+		t.Errorf("Migrate() error = %v, want the server's 42P01 after %q", err, want)
+	}
+	migrateMustVersions(t, db, migrateFirstTable, 0, 1)
+	migrateMustRecord(t, db, "1")
+	if migrateTableExists(t, db, "second_rows") {
+		t.Error("second_rows exists after the statement of its version failed, want it rolled back")
+	}
+}
+
+func TestMigrateRunsNoStatementForAMigrationThatFails(t *testing.T) {
+	t.Parallel()
+
+	db := migrateOpenWithRecordTable(t)
+	m := migrateWithStatements()
+	m.FS = fstest.MapFS{
+		"00001_first_rows.sql": migrateFile("CREATE TABLE first_rows (a integer NOT NULL);"),
+		"00002_broken.sql":     migrateFile("DELETE FROM " + migrateMissingTable + ";"),
+	}
+
+	err := postgres.Migrate(t.Context(), db, m)
+
+	var partial *goose.PartialError
+	if !errors.As(err, &partial) || strings.Contains(err.Error(), "dbkit: run the statement") {
+		t.Errorf("Migrate() error = %v, want goose's partial error of the migration itself", err)
+	}
+	migrateMustVersions(t, db, migrateFirstTable, 0, 1)
+	migrateMustRecord(t, db, "1")
+}
+
+func TestMigrateRunsNoStatementForAVersionWhoseRowFails(t *testing.T) {
+	t.Parallel()
+
+	db := migrateOpenWithRecordTable(t)
+	migrateMust(t, db, migrateValid())
+	constraintQuery := "ALTER TABLE " + migrateFirstTable + " ADD CONSTRAINT one_version_only CHECK (version_id < 2)"
+	if _, err := db.ExecContext(t.Context(), constraintQuery); err != nil {
+		t.Fatalf("limit %s to version 1: %v", migrateFirstTable, err)
+	}
+
+	err := postgres.Migrate(t.Context(), db, migrateWithStatements())
+
+	var serverErr *pgconn.PgError
+	if !errors.As(err, &serverErr) || serverErr.Code != "23514" ||
+		strings.Contains(err.Error(), "dbkit: run the statement") {
+		t.Errorf("Migrate() error = %v, want the server's 23514 of the version row", err)
+	}
+	migrateMustVersions(t, db, migrateFirstTable, 0, 1)
+	migrateMustRecord(t, db, "")
+}
+
+func TestMigrateRejectsABadOption(t *testing.T) {
+	t.Parallel()
+
+	tableErrorPrefix := migrateTableErrorPrefix
+	versionErrorPrefix := "dbkit: the option StatementsByVersion holds version 2, "
 	longest := strings.Repeat("a", 63)
 	cases := []struct {
 		name   string
@@ -337,48 +538,65 @@ func TestMigrateRefusesABadOption(t *testing.T) {
 		{"a missing table", func(m *postgres.Migrations) { m.Table = "" },
 			"dbkit: the option Table must name the version table"},
 		{"a table with a space", func(m *postgres.Migrations) { m.Table = "first owner" },
-			identifier + `"first owner"`},
+			tableErrorPrefix + `"first owner"`},
 		{"a table in double quotes", func(m *postgres.Migrations) { m.Table = `"first_owner_versions"` },
-			identifier + `"\"first_owner_versions\""`},
+			tableErrorPrefix + `"\"first_owner_versions\""`},
 		{"a table with a single quote", func(m *postgres.Migrations) { m.Table = "first_owner'versions" },
-			identifier + `"first_owner'versions"`},
+			tableErrorPrefix + `"first_owner'versions"`},
 		{"a table in upper case", func(m *postgres.Migrations) { m.Table = "First_Owner_Versions" },
-			identifier + `"First_Owner_Versions"`},
+			tableErrorPrefix + `"First_Owner_Versions"`},
 		{"a schema in upper case", func(m *postgres.Migrations) { m.Table = "Second_Owner.versions" },
-			identifier + `"Second_Owner.versions"`},
+			tableErrorPrefix + `"Second_Owner.versions"`},
 		{"a table that starts with a digit", func(m *postgres.Migrations) { m.Table = "1_owner_versions" },
-			identifier + `"1_owner_versions"`},
+			tableErrorPrefix + `"1_owner_versions"`},
 		{"a table with a hyphen", func(m *postgres.Migrations) { m.Table = "first-owner-versions" },
-			identifier + `"first-owner-versions"`},
+			tableErrorPrefix + `"first-owner-versions"`},
 		{"a table with a letter outside ASCII", func(m *postgres.Migrations) { m.Table = "versión" },
-			identifier + `"versión"`},
+			tableErrorPrefix + `"versión"`},
 		{"a table with a trailing newline", func(m *postgres.Migrations) { m.Table = "first_owner_versions\n" },
-			identifier + `"first_owner_versions\n"`},
+			tableErrorPrefix + `"first_owner_versions\n"`},
 		{"a table past 63 bytes", func(m *postgres.Migrations) { m.Table = longest + "a" },
-			identifier + `"` + longest + `a"`},
+			tableErrorPrefix + `"` + longest + `a"`},
 		{"a schema past 63 bytes", func(m *postgres.Migrations) { m.Table = longest + "a.versions" },
-			identifier + `"` + longest + `a.versions"`},
+			tableErrorPrefix + `"` + longest + `a.versions"`},
 		{"a table after two schemas", func(m *postgres.Migrations) { m.Table = "site.second_owner.versions" },
-			identifier + `"site.second_owner.versions"`},
+			tableErrorPrefix + `"site.second_owner.versions"`},
 		{"an empty schema", func(m *postgres.Migrations) { m.Table = ".versions" },
-			identifier + `".versions"`},
+			tableErrorPrefix + `".versions"`},
 		{"an empty table after a schema", func(m *postgres.Migrations) { m.Table = "second_owner." },
-			identifier + `"second_owner."`},
+			tableErrorPrefix + `"second_owner."`},
 		{"a table named by the reserved keyword user", func(m *postgres.Migrations) { m.Table = "user" },
-			identifier + `"user"`},
+			tableErrorPrefix + `"user"`},
 		{"a table named by the reserved keyword order", func(m *postgres.Migrations) { m.Table = "order" },
-			identifier + `"order"`},
+			tableErrorPrefix + `"order"`},
 		{"a table named by a reserved keyword that may name a function or type",
-			func(m *postgres.Migrations) { m.Table = "left" }, identifier + `"left"`},
+			func(m *postgres.Migrations) { m.Table = "left" }, tableErrorPrefix + `"left"`},
 		{"a schema named by a reserved keyword", func(m *postgres.Migrations) { m.Table = "select.versions" },
-			identifier + `"select.versions"`},
+			tableErrorPrefix + `"select.versions"`},
 		{"a table named by a reserved keyword after a schema",
-			func(m *postgres.Migrations) { m.Table = "versions.table" }, identifier + `"versions.table"`},
+			func(m *postgres.Migrations) { m.Table = "versions.table" }, tableErrorPrefix + `"versions.table"`},
 		{"a schema with the system prefix", func(m *postgres.Migrations) { m.Table = "pg_owner.versions" },
-			identifier + `"pg_owner.versions"`},
+			tableErrorPrefix + `"pg_owner.versions"`},
 		{"a nil Go migration", func(m *postgres.Migrations) {
 			m.Go = []*goose.Migration{migrateGo(2, func(context.Context, *sql.Tx) error { return nil }), nil}
 		}, "dbkit: the option Go holds nil at index 1"},
+		{"a statement with no query", func(m *postgres.Migrations) {
+			m.StatementsByVersion = map[int64]postgres.VersionStatement{1: {Args: []any{int64(1)}}}
+		}, "dbkit: the option StatementsByVersion holds version 1 with an empty Query"},
+		{"a statement for a version no migration has", func(m *postgres.Migrations) {
+			m.StatementsByVersion = map[int64]postgres.VersionStatement{1: {Query: "SELECT 1"}, 2: {Query: "SELECT 2"}}
+		}, versionErrorPrefix + "which no migration has"},
+		{"a statement for a Go migration", func(m *postgres.Migrations) {
+			m.Go = []*goose.Migration{migrateGo(2, func(context.Context, *sql.Tx) error { return nil })}
+			m.StatementsByVersion = map[int64]postgres.VersionStatement{2: {Query: "SELECT 2"}}
+		}, versionErrorPrefix + "a Go migration, but only a SQL migration runs a statement in its transaction"},
+		{"a statement for a SQL migration marked NO TRANSACTION", func(m *postgres.Migrations) {
+			m.FS = fstest.MapFS{
+				"00001_first_rows.sql": migrateFile("SELECT 1;"),
+				"00002_marked.sql":     migrateFile("-- +goose NO TRANSACTION\nSELECT 2;"),
+			}
+			m.StatementsByVersion = map[int64]postgres.VersionStatement{2: {Query: "SELECT 2"}}
+		}, versionErrorPrefix + "whose SQL migration 00002_marked.sql is marked NO TRANSACTION"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -392,10 +610,67 @@ func TestMigrateRefusesABadOption(t *testing.T) {
 			if err == nil || err.Error() != c.want {
 				t.Errorf("Migrate() error = %v, want %q", err, c.want)
 			}
-			if made := h.Pool.Stat().NewConnsCount(); made != 0 {
-				t.Errorf("Migrate() opened %d connections, want none before the options pass", made)
+			if connections := h.Pool.Stat().NewConnsCount(); connections != 0 {
+				t.Errorf("Migrate() opened %d connections, want none before the options pass", connections)
 			}
 		})
+	}
+}
+
+func TestMigrateRejectsAStatementForEverySpellingOfTheNoTransactionMarker(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		line       string
+		isRejected bool
+	}{
+		{"the marker as goose documents it", "-- +goose NO TRANSACTION", true},
+		{"the marker in mixed case", "-- +goose No Transaction", true},
+		{"the marker with no space after the dashes", "--+goose NO TRANSACTION", true},
+		{"the marker with wide spacing", "--  \t+goose   NO TRANSACTION  ", true},
+		{"the marker indented, which goose cannot parse", "  -- +goose NO TRANSACTION", true},
+		{"the marker with the annotation word last", "-- NO TRANSACTION +goose", true},
+		{"the marker inside a string", "SELECT '-- +goose NO TRANSACTION';", false},
+		{"a plain comment", "-- the next statement needs NO TRANSACTION", false},
+		{"a longer last word", "-- +goose NO TRANSACTIONS", false},
+		{"a second annotation word", "-- +goose NO TRANSACTION +goose", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := mustOpen(t, openUnreachable(t), openMaxConns)
+			m := migrateValid()
+			m.FS = fstest.MapFS{"00001_marked.sql": migrateFile(c.line + "\nSELECT 1;")}
+			m.StatementsByVersion = map[int64]postgres.VersionStatement{1: {Query: "SELECT 1"}}
+
+			err := postgres.Migrate(t.Context(), h.DB, m)
+
+			markerError := "dbkit: the option StatementsByVersion holds version 1, " +
+				"whose SQL migration 00001_marked.sql is marked NO TRANSACTION"
+			if err == nil || (err.Error() == markerError) != c.isRejected {
+				t.Errorf("Migrate() error = %v, want the marker error = %v", err, c.isRejected)
+			}
+		})
+	}
+}
+
+func TestMigrateRejectsAStatementForASQLMigrationItCannotRead(t *testing.T) {
+	t.Parallel()
+
+	h := mustOpen(t, openUnreachable(t), openMaxConns)
+	m := migrateValid()
+	m.FS = fstest.MapFS{"00001_folder.sql/inner.txt": &fstest.MapFile{Data: []byte("not a migration")}}
+	m.StatementsByVersion = map[int64]postgres.VersionStatement{1: {Query: "SELECT 1"}}
+
+	err := postgres.Migrate(t.Context(), h.DB, m)
+
+	prefix := "dbkit: read the SQL migration 00001_folder.sql: "
+	if err == nil || !strings.HasPrefix(err.Error(), prefix) {
+		t.Errorf("Migrate() error = %v, want an error starting %q", err, prefix)
+	}
+	if connections := h.Pool.Stat().NewConnsCount(); connections != 0 {
+		t.Errorf("Migrate() opened %d connections, want none before the options pass", connections)
 	}
 }
 
@@ -456,11 +731,11 @@ func migrateKeywords(t *testing.T, db *sql.DB) map[string]bool {
 	keywords := map[string]bool{}
 	for rows.Next() {
 		var word string
-		var reserved bool
-		if err := rows.Scan(&word, &reserved); err != nil {
+		var isReserved bool
+		if err := rows.Scan(&word, &isReserved); err != nil {
 			t.Fatalf("scan a keyword of the server: %v", err)
 		}
-		keywords[word] = reserved
+		keywords[word] = isReserved
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatalf("read the keywords of the server: %v", err)
@@ -468,36 +743,36 @@ func migrateKeywords(t *testing.T, db *sql.DB) map[string]bool {
 	return keywords
 }
 
-func TestMigrateRefusesExactlyTheKeywordsTheServerReserves(t *testing.T) {
+func TestMigrateRejectsExactlyTheKeywordsTheServerReserves(t *testing.T) {
 	t.Parallel()
 
 	keywords := migrateKeywords(t, openFreshHandle(t, openSmallestCap).DB)
 	h := mustOpen(t, openUnreachable(t), openMaxConns)
-	ended, end := context.WithCancel(t.Context())
-	end()
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
 
-	for word, reserved := range keywords {
+	for word, isReserved := range keywords {
 		for _, table := range []string{word, word + "." + migrateSecondVersions, migrateSecondSchema + "." + word} {
 			m := migrateValid()
 			m.Table = table
 
-			err := postgres.Migrate(ended, h.DB, m)
+			err := postgres.Migrate(canceledCtx, h.DB, m)
 
-			if reserved && (err == nil || err.Error() != migrateNotPlain+strconv.Quote(table)) {
-				t.Errorf("Migrate(%q) error = %v, want the option refused, as the server reserves %s", table, err, word)
+			if isReserved && (err == nil || err.Error() != migrateTableErrorPrefix+strconv.Quote(table)) {
+				t.Errorf("Migrate(%q) error = %v, want the option rejected, as the server reserves %s", table, err, word)
 			}
-			if !reserved && !errors.Is(err, context.Canceled) {
-				t.Errorf("Migrate(%q) error = %v, want the ended context, as the server does not reserve %s",
+			if !isReserved && !errors.Is(err, context.Canceled) {
+				t.Errorf("Migrate(%q) error = %v, want the canceled context, as the server does not reserve %s",
 					table, err, word)
 			}
 		}
 	}
-	if made := h.Pool.Stat().NewConnsCount(); made != 0 {
-		t.Errorf("Migrate() opened %d connections, want none on an ended context", made)
+	if connections := h.Pool.Stat().NewConnsCount(); connections != 0 {
+		t.Errorf("Migrate() opened %d connections, want none on a canceled context", connections)
 	}
 }
 
-func TestMigrateRefusesANilHandle(t *testing.T) {
+func TestMigrateRejectsANilHandle(t *testing.T) {
 	t.Parallel()
 
 	err := postgres.Migrate(t.Context(), nil, migrateValid())
