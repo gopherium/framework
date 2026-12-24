@@ -37,7 +37,7 @@ type Migrations struct {
 
 // VersionStatement is a statement Migrate runs in the transaction of one SQL migration version.
 type VersionStatement struct {
-	// Query is the SQL text, with placeholders such as ?1 and ?2.
+	// Query is the SQL text, with placeholders such as ?1 and ?2, and must not start or end a transaction.
 	Query string
 	// Args are the values of the placeholders of Query, in order.
 	Args []any
