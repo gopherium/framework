@@ -512,8 +512,10 @@ func TestMigrateRunsNoStatementForAVersionWhoseRowFails(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), constraintQuery); err != nil {
 		t.Fatalf("limit %s to version 1: %v", migrateFirstTable, err)
 	}
+	m := migrateWithStatements()
+	m.StatementsByVersion[2] = postgres.VersionStatement{Query: "DELETE FROM " + migrateMissingTable}
 
-	err := postgres.Migrate(t.Context(), db, migrateWithStatements())
+	err := postgres.Migrate(t.Context(), db, m)
 
 	var serverErr *pgconn.PgError
 	if !errors.As(err, &serverErr) || serverErr.Code != "23514" ||
