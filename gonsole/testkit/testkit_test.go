@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -214,9 +216,24 @@ func TestWaitForListeningReturnsOnceTheServerListensAndDrainsTheRest(t *testing.
 	cases := []struct {
 		name string
 		log  string
+		want string
 	}{
-		{"a text log", "level=INFO msg=starting\nlevel=INFO msg=listening addr=127.0.0.1:8080\n"},
-		{"a JSON log", `{"level":"INFO","msg":"starting"}` + "\n" + `{"level":"INFO","msg":"listening"}` + "\n"},
+		{"a text log", "level=INFO msg=starting\nlevel=INFO msg=listening addr=127.0.0.1:8080\n", "127.0.0.1:8080"},
+		{"a JSON log", `{"msg":"starting"}` + "\n" + `{"addr":"[::1]:9999","msg":"listening"}` + "\n", "[::1]:9999"},
+		{"truncated JSON", `{"msg":"listening","addr":":0"` + "\nmsg=listening addr=:8417\n", ":8417"},
+		{"an earlier mention", "msg=\"not listening\" addr=:0\nmsg=listening addr=:8411\n", ":8411"},
+		{"a quoted example", "msg=starting detail=\"got msg=listening addr=:0 here\"\nmsg=listening addr=:8414\n", ":8414"},
+		{"a quoted field", "msg=listening note=\"old addr=:0 here\" addr=:8415\n", ":8415"},
+		{"malformed lines", "starting\nmsg=listening addr=\"truncated\naddr=:8416 msg=listening\n", ":8416"},
+		{"malformed address", "msg=listening addr=\":0\"extra\nmsg=listening addr=:8421\n", ":8421"},
+		{"a missing address", "{\"msg\":\"listening\"}\nmsg=listening addr=:8412\n", ":8412"},
+		{"extra fields", "msg=listening service=demo addr=:8413 pid=1\n", ":8413"},
+		{"a configured address", "msg=listening addr=:0 addr=:8418\n", ":8418"},
+		{"a quoted key", `msg=listening "build=tag"="release one" addr=:8419` + "\n", ":8419"},
+		{"duplicate JSON keys", `{"msg":"listening","addr":":0","addr":":8420"}` + "\n", ":8420"},
+		{"array metadata", `{"msg":"listening","addr":":8422","peers":[{"addr":":0"}]}` + "\n", ":8422"},
+		{"contextual message", "msg=starting msg=listening addr=:0\nmsg=listening addr=:8423\n", ":8423"},
+		{"a quoted socket", "msg=listening addr=\"/tmp/demo app.sock\" pid=1\n", "/tmp/demo app.sock"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -224,9 +241,14 @@ func TestWaitForListeningReturnsOnceTheServerListensAndDrainsTheRest(t *testing.
 
 			read, write := io.Pipe()
 			defer func() { _ = write.Close() }()
+			// A missed listening line would otherwise leave the scanner waiting forever.
+			timeout := time.AfterFunc(5*time.Second, func() { _ = write.Close() })
+			defer timeout.Stop()
 			go func() { _, _ = io.WriteString(write, tc.log) }()
 
-			testkit.WaitForListening(t, read)
+			if got := testkit.WaitForListening(t, read); got != tc.want {
+				t.Errorf("WaitForListening() = %q, want %q", got, tc.want)
+			}
 
 			written := make(chan error, 1)
 			go func() {
@@ -242,6 +264,60 @@ func TestWaitForListeningReturnsOnceTheServerListensAndDrainsTheRest(t *testing.
 				t.Error("a later line blocked, want the rest of stderr drained")
 			}
 		})
+	}
+}
+
+func TestWaitForListeningWithLoggerAttributes(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		format  string
+		grouped bool
+	}{{"text", false}, {"json", false}, {"text", true}, {"json", true}} {
+		t.Run(fmt.Sprintf("%s/grouped=%t", tc.format, tc.grouped), func(t *testing.T) {
+			var log strings.Builder
+			var handler slog.Handler = slog.NewTextHandler(&log, nil)
+			if tc.format == "json" {
+				handler = slog.NewJSONHandler(&log, nil)
+			}
+			logger := slog.New(handler).With("msg", "context", "addr", 0)
+			if tc.grouped {
+				logger = logger.WithGroup("server").WithGroup("http")
+			}
+			logger.Info("listening", "addr", "127.0.0.1:8410")
+			if got := testkit.WaitForListening(t, strings.NewReader(log.String())); got != "127.0.0.1:8410" {
+				t.Errorf("got %q for %s", got, log.String())
+			}
+		})
+	}
+}
+
+func TestWaitForListeningReturnsThePortTheServerBound(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	read, write := io.Pipe()
+	defer func() { _ = read.Close() }()
+	timeouts := gonsole.Timeouts{Grace: time.Second, CancelGrace: time.Second, StopGrace: time.Second}
+	server := gonsole.NewServer("127.0.0.1:0", http.NotFoundHandler(), timeouts)
+	logger := slog.New(slog.NewTextHandler(write, nil)).With("addr", server.Addr, "build=tag", "release one")
+	done := make(chan error, 1)
+	go func() {
+		defer func() { _ = write.Close() }()
+		done <- gonsole.Serve(ctx, server, timeouts, nil, logger)
+	}()
+
+	address := testkit.WaitForListening(t, read)
+	conn, err := new(net.Dialer).DialContext(ctx, "tcp", address)
+	if err != nil {
+		t.Errorf("dialing the reported address %q: %v", address, err)
+	} else {
+		_ = conn.Close()
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Serve() = %v, want nil", err)
 	}
 }
 
