@@ -118,6 +118,18 @@ func migrateMustRecord(t *testing.T, db *sql.DB, want string) {
 	}
 }
 
+// migrateMustHoldServerError fails the test unless err wraps the server's error of code and its text holds text.
+func migrateMustHoldServerError(t *testing.T, err error, code, text string) {
+	t.Helper()
+	var serverErr *pgconn.PgError
+	if !errors.As(err, &serverErr) || serverErr.Code != code {
+		t.Fatalf("Migrate() error = %v, want the server's %s", err, code)
+	}
+	if !strings.Contains(err.Error(), text) {
+		t.Errorf("Migrate() error = %v, want one holding %q", err, text)
+	}
+}
+
 // migrateMust runs Migrate with m on db and fails the test when it cannot.
 func migrateMust(t *testing.T, db *sql.DB, m postgres.Migrations) {
 	t.Helper()
@@ -323,11 +335,7 @@ func TestMigrateNamesTheSchemaItCannotCreate(t *testing.T) {
 
 	err := postgres.Migrate(t.Context(), db, migrateSecondValid())
 
-	var serverErr *pgconn.PgError
-	want := "dbkit: create the schema " + migrateSecondSchema + ": "
-	if !errors.As(err, &serverErr) || serverErr.Code != "42501" || !strings.Contains(err.Error(), want) {
-		t.Errorf("Migrate() error = %v, want the server's 42501 after %q", err, want)
-	}
+	migrateMustHoldServerError(t, err, "42501", "dbkit: create the schema "+migrateSecondSchema+": ")
 	if migrateSchemaExists(t, db, migrateSecondSchema) {
 		t.Errorf("the schema %s exists after Migrate failed, want it absent", migrateSecondSchema)
 	}
@@ -471,11 +479,7 @@ func TestMigrateRollsBackAVersionWhoseStatementFails(t *testing.T) {
 
 	err := postgres.Migrate(t.Context(), db, m)
 
-	var serverErr *pgconn.PgError
-	want := "dbkit: run the statement of version 2: "
-	if !errors.As(err, &serverErr) || serverErr.Code != "42P01" || !strings.Contains(err.Error(), want) {
-		t.Errorf("Migrate() error = %v, want the server's 42P01 after %q", err, want)
-	}
+	migrateMustHoldServerError(t, err, "42P01", "dbkit: run the statement of version 2: ")
 	migrateMustVersions(t, db, migrateFirstTable, 0, 1)
 	migrateMustRecord(t, db, "1")
 	if migrateTableExists(t, db, "second_rows") {
@@ -517,26 +521,52 @@ func TestMigrateRunsNoStatementForAVersionWhoseRowFails(t *testing.T) {
 
 	err := postgres.Migrate(t.Context(), db, m)
 
-	var serverErr *pgconn.PgError
-	if !errors.As(err, &serverErr) || serverErr.Code != "23514" ||
-		strings.Contains(err.Error(), "dbkit: run the statement") {
-		t.Errorf("Migrate() error = %v, want the server's 23514 of the version row", err)
+	migrateMustHoldServerError(t, err, "23514", "one_version_only")
+	if strings.Contains(err.Error(), "dbkit: run the statement") {
+		t.Errorf("Migrate() error = %v, want no statement run after the version row failed", err)
 	}
 	migrateMustVersions(t, db, migrateFirstTable, 0, 1)
 	migrateMustRecord(t, db, "")
+}
+
+// migrateRejection is a change that makes valid migrations invalid, and the error Migrate rejects them with.
+type migrateRejection struct {
+	// name names the case.
+	name string
+	// change makes the migrations invalid.
+	change func(m *postgres.Migrations)
+	// want is the text of the error.
+	want string
+}
+
+// migrateMustReject fails the test unless Migrate rejects the migrations of each case before it opens a connection.
+func migrateMustReject(t *testing.T, cases []migrateRejection) {
+	t.Helper()
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := mustOpen(t, openUnreachable(t), openMaxConns)
+			m := migrateValid()
+			c.change(&m)
+
+			err := postgres.Migrate(t.Context(), h.DB, m)
+
+			if err == nil || err.Error() != c.want {
+				t.Errorf("Migrate() error = %v, want %q", err, c.want)
+			}
+			if connections := h.Pool.Stat().NewConnsCount(); connections != 0 {
+				t.Errorf("Migrate() opened %d connections, want none before the options pass", connections)
+			}
+		})
+	}
 }
 
 func TestMigrateRejectsABadOption(t *testing.T) {
 	t.Parallel()
 
 	tableErrorPrefix := migrateTableErrorPrefix
-	versionErrorPrefix := "dbkit: the option StatementsByVersion holds version 2, "
 	longest := strings.Repeat("a", 63)
-	cases := []struct {
-		name   string
-		change func(*postgres.Migrations)
-		want   string
-	}{
+	migrateMustReject(t, []migrateRejection{
 		{"a missing table", func(m *postgres.Migrations) { m.Table = "" },
 			"dbkit: the option Table must name the version table"},
 		{"a table with a space", func(m *postgres.Migrations) { m.Table = "first owner" },
@@ -582,6 +612,14 @@ func TestMigrateRejectsABadOption(t *testing.T) {
 		{"a nil Go migration", func(m *postgres.Migrations) {
 			m.Go = []*goose.Migration{migrateGo(2, func(context.Context, *sql.Tx) error { return nil }), nil}
 		}, "dbkit: the option Go holds nil at index 1"},
+	})
+}
+
+func TestMigrateRejectsAStatementNoMigrationCanRun(t *testing.T) {
+	t.Parallel()
+
+	versionErrorPrefix := "dbkit: the option StatementsByVersion holds version 2, "
+	migrateMustReject(t, []migrateRejection{
 		{"a statement with no query", func(m *postgres.Migrations) {
 			m.StatementsByVersion = map[int64]postgres.VersionStatement{1: {Args: []any{int64(1)}}}
 		}, "dbkit: the option StatementsByVersion holds version 1 with an empty Query"},
@@ -599,24 +637,7 @@ func TestMigrateRejectsABadOption(t *testing.T) {
 			}
 			m.StatementsByVersion = map[int64]postgres.VersionStatement{2: {Query: "SELECT 2"}}
 		}, versionErrorPrefix + "whose SQL migration 00002_marked.sql is marked NO TRANSACTION"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			h := mustOpen(t, openUnreachable(t), openMaxConns)
-			m := migrateValid()
-			c.change(&m)
-
-			err := postgres.Migrate(t.Context(), h.DB, m)
-
-			if err == nil || err.Error() != c.want {
-				t.Errorf("Migrate() error = %v, want %q", err, c.want)
-			}
-			if connections := h.Pool.Stat().NewConnsCount(); connections != 0 {
-				t.Errorf("Migrate() opened %d connections, want none before the options pass", connections)
-			}
-		})
-	}
+	})
 }
 
 func TestMigrateRejectsAStatementForEverySpellingOfTheNoTransactionMarker(t *testing.T) {
@@ -745,6 +766,11 @@ func migrateKeywords(t *testing.T, db *sql.DB) map[string]bool {
 	return keywords
 }
 
+// migrateTableIsRejected reports whether err is the error Migrate rejects the name table with.
+func migrateTableIsRejected(err error, table string) bool {
+	return err != nil && err.Error() == migrateTableErrorPrefix+strconv.Quote(table)
+}
+
 func TestMigrateRejectsExactlyTheKeywordsTheServerReserves(t *testing.T) {
 	t.Parallel()
 
@@ -760,8 +786,9 @@ func TestMigrateRejectsExactlyTheKeywordsTheServerReserves(t *testing.T) {
 
 			err := postgres.Migrate(canceledCtx, h.DB, m)
 
-			if isReserved && (err == nil || err.Error() != migrateTableErrorPrefix+strconv.Quote(table)) {
-				t.Errorf("Migrate(%q) error = %v, want the option rejected, as the server reserves %s", table, err, word)
+			if migrateTableIsRejected(err, table) != isReserved {
+				t.Errorf("Migrate(%q) error = %v, want the table rejected = %v, as the server says of %s",
+					table, err, isReserved, word)
 			}
 			if !isReserved && !errors.Is(err, context.Canceled) {
 				t.Errorf("Migrate(%q) error = %v, want the canceled context, as the server does not reserve %s",
