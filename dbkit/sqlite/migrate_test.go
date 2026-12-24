@@ -323,8 +323,10 @@ func TestMigrateRunsNoStatementForAVersionWhoseRowFails(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), triggerQuery); err != nil {
 		t.Fatalf("limit %s to version 1: %v", migrateFirstTable, err)
 	}
+	m := migrateWithStatements()
+	m.StatementsByVersion[2] = sqlite.VersionStatement{Query: "DELETE FROM " + migrateMissingTable}
 
-	err := sqlite.Migrate(t.Context(), db, migrateWithStatements())
+	err := sqlite.Migrate(t.Context(), db, m)
 
 	if err == nil || !strings.Contains(err.Error(), "one version only") ||
 		strings.Contains(err.Error(), "dbkit: run the statement") {
