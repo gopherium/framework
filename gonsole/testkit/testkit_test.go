@@ -54,6 +54,12 @@ func (s *stopper) Fatal(args ...any) {
 	panic(halt{})
 }
 
+// Fatalf records why the helper failed the test and stops it.
+func (s *stopper) Fatalf(format string, args ...any) {
+	s.failed = fmt.Sprintf(format, args...)
+	panic(halt{})
+}
+
 // stopped runs helper and reports whether a stopper stopped it.
 func stopped(helper func()) (halted bool) {
 	defer func() { _, halted = recover().(halt) }()
