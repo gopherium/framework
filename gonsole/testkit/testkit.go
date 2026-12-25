@@ -53,7 +53,7 @@ func CoverBinary(t testing.TB, prefix, name string) (string, []string) {
 	return filepath.Join(bindir, name), append(env, "GOCOVERDIR="+coverdir)
 }
 
-// FreeAddr returns a loopback address nothing listens on. Linux gives it to no other program until t ends.
+// FreeAddr returns a loopback address nothing listens on. Linux keeps it until t ends for servers with SO_REUSEADDR.
 func FreeAddr(t testing.TB) string {
 	t.Helper()
 	address, err := loopbackAddress(t)

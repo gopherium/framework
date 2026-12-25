@@ -20,7 +20,7 @@ Releases of this module are tagged `gonsole/vX.Y.Z`.
 
 ### Fixed
 
-- On Linux, `testkit.FreeAddr` returns an address the kernel gives to no other program until the test ends.
+- On Linux, `testkit.FreeAddr` keeps its address until the test ends. Only a server that sets `SO_REUSEADDR`, as every Go listener does, can listen on it.
 
 ## [0.9.0] - 2026-10-31
 
