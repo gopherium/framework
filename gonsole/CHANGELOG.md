@@ -18,6 +18,10 @@ Releases of this module are tagged `gonsole/vX.Y.Z`.
 
 - The module needs Go 1.27.5.
 
+### Fixed
+
+- On Linux, `testkit.FreeAddr` returns an address the kernel gives to no other program until the test ends.
+
 ## [0.9.0] - 2026-10-31
 
 ### Added
