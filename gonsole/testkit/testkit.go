@@ -6,7 +6,6 @@ package testkit
 import (
 	"bufio"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,15 +53,13 @@ func CoverBinary(t testing.TB, prefix, name string) (string, []string) {
 	return filepath.Join(bindir, name), append(env, "GOCOVERDIR="+coverdir)
 }
 
-// FreeAddr returns a loopback address whose port nothing listens on.
+// FreeAddr returns a loopback address nothing listens on. Linux keeps it until t ends for servers with SO_REUSEADDR.
 func FreeAddr(t testing.TB) string {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	address, err := loopbackAddress(t)
 	if err != nil {
 		t.Fatalf("testkit: reserve a port: %v", err)
 	}
-	address := listener.Addr().String()
-	_ = listener.Close()
 	return address
 }
 
