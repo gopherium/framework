@@ -388,7 +388,7 @@ func TestAStatementTheTransactionTimeoutStopsKeepsTheDeadlineError(t *testing.T)
 	}
 }
 
-func TestTheStatementTimeoutEndsTheCheckOfAFailedStatement(t *testing.T) {
+func TestACheckTheStatementTimeoutStopsRollsTheTransactionBack(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -398,11 +398,16 @@ func TestTheStatementTimeoutEndsTheCheckOfAFailedStatement(t *testing.T) {
 
 		err := shareExec(t.Context(), tx, shareWrite, 1)
 
-		if !errors.Is(err, fakeBroken) || errors.Is(err, dbkit.ErrTransactionRolledBack) {
-			t.Errorf("Exec() error = %v, want %v without the rolled back error", err, fakeBroken)
-		}
 		if took := time.Since(start); took != shareStatementTimeout {
 			t.Errorf("Exec() took %v, want %v", took, shareStatementTimeout)
 		}
+		assertRolledBack(t, "Exec()", err)
+		if !errors.Is(err, fakeBroken) {
+			t.Errorf("Exec() error = %v, want it to match the driver's %v too", err, fakeBroken)
+		}
+		fake.set(openCheck, func(a *fakeAnswer) { a.gate, a.err = nil, sqliteErrorCode })
+		assertSameError(t, "a later Exec()", shareExec(t.Context(), tx, shareRead), dbkit.ErrTransactionRolledBack)
+		assertSameError(t, "Commit()", tx.Commit(), dbkit.ErrTransactionRolledBack)
+		wantCalls(t, fake, "begin", "exec INSERT INTO t VALUES (?1)", "exec "+openCheck, "rollback")
 	})
 }

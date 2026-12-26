@@ -32,7 +32,7 @@ type Tx struct {
 	statementSlot chan struct{}
 	// needsOpenCheck is whether a statement failed and SQLite has not said since that the transaction is open.
 	needsOpenCheck bool
-	// isRolledBack is whether SQLite rolled the transaction back by itself.
+	// isRolledBack is whether SQLite rolled the transaction back by itself, or the check for that ran out of time.
 	isRolledBack bool
 }
 
@@ -155,13 +155,13 @@ func (t *Tx) checkOpen() error {
 	ctx, cancel := context.WithTimeout(t.ctx, t.share.statementTimeout)
 	defer cancel()
 	_, err := t.tx.ExecContext(ctx, "BEGIN")
-	if err == nil {
-		t.isRolledBack = true
-		return ErrTransactionRolledBack
-	}
 	if isTransactionStateError(err) {
 		t.needsOpenCheck = false
 		return nil
+	}
+	if err == nil || ctx.Err() != nil {
+		t.isRolledBack = true
+		return ErrTransactionRolledBack
 	}
 	return err
 }
