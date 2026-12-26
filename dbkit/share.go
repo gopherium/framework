@@ -33,6 +33,8 @@ var (
 	ErrPlaceholder = errors.New("dbkit: write every parameter as $N")
 	// ErrTransactionControl marks a statement that starts or ends a transaction, or a savepoint outside one.
 	ErrTransactionControl = errors.New("dbkit: start and end a transaction with Begin, Commit and Rollback")
+	// ErrTransactionRolledBack marks a transaction that SQLite rolled back by itself after a failed statement.
+	ErrTransactionRolledBack = errors.New("dbkit: SQLite rolled the transaction back, start a new one with Begin")
 )
 
 // Share is a capped, timed and counted view of one database handle, lent to one part of an application.
@@ -179,8 +181,12 @@ func (s *Share) exec(ctx context.Context, tx *Tx, query string, args []any) (sql
 		return nil, err
 	}
 	defer releaseSlot()
-	result, err := s.runner(tx).ExecContext(stmtCtx, text, args...)
-	return result, ended(stmtCtx, err)
+	var result sql.Result
+	err = s.run(stmtCtx, tx, func() (err error) {
+		result, err = s.runner(tx).ExecContext(stmtCtx, text, args...)
+		return ended(stmtCtx, err)
+	})
+	return result, err
 }
 
 // query runs a query on the handle, or inside tx when tx is not nil, and wraps its rows.
@@ -196,14 +202,35 @@ func (s *Share) query(ctx context.Context, tx *Tx, kind Kind, query string, args
 		cancel()
 		return nil, err
 	}
-	rows, err := s.runner(tx).QueryContext(stmtCtx, text, args...)
+	var rows *sql.Rows
+	err = s.run(stmtCtx, tx, func() (err error) {
+		rows, err = s.runner(tx).QueryContext(stmtCtx, text, args...)
+		return ended(stmtCtx, err)
+	})
 	if err != nil {
-		err = ended(stmtCtx, err)
 		cancel()
 		releaseSlot()
 		return nil, err
 	}
-	return newRows(stmtCtx, cancel, releaseSlot, rows), nil
+	shareRows := newRows(stmtCtx, cancel, releaseSlot, rows)
+	shareRows.txToCheck = s.txToCheck(tx)
+	return shareRows, nil
+}
+
+// run runs statement, on SQLite inside tx only while tx is open and once no other statement of tx runs.
+func (s *Share) run(ctx context.Context, tx *Tx, statement func() error) error {
+	if sqliteTx := s.txToCheck(tx); sqliteTx != nil {
+		return sqliteTx.runWhileOpen(ctx, statement)
+	}
+	return statement()
+}
+
+// txToCheck returns tx when its engine can roll it back by itself and still run its statements, and nil otherwise.
+func (s *Share) txToCheck(tx *Tx) *Tx {
+	if s.engine == SQLite {
+		return tx
+	}
+	return nil
 }
 
 // runner returns the transaction tx runs on, or the handle when tx is nil.
@@ -265,13 +292,20 @@ func (s *Share) acquire(ctx context.Context) error {
 
 // releaseSlotIfLate gives a slot just taken back when ctx ended or reached its deadline while it was taken.
 func (s *Share) releaseSlotIfLate(ctx context.Context) error {
-	err := ctx.Err()
-	if end, ok := ctx.Deadline(); err == nil && ok && !time.Now().Before(end) {
-		err = context.DeadlineExceeded
-	}
-	if err != nil {
+	if err := contextEndError(ctx); err != nil {
 		s.release()
 		return fmt.Errorf("%w: %w", ErrShareFull, err)
+	}
+	return nil
+}
+
+// contextEndError returns the error of ctx, the deadline error once its deadline has passed, and nil before it ends.
+func contextEndError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if end, hasDeadline := ctx.Deadline(); hasDeadline && !time.Now().Before(end) {
+		return context.DeadlineExceeded
 	}
 	return nil
 }

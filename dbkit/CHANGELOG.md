@@ -13,6 +13,7 @@ Releases of this module are tagged `dbkit/vX.Y.Z`.
 ### Added
 
 - `ErrTransactionControl`, when a share rejects a statement that starts or ends a transaction, or a savepoint outside one.
+- `ErrTransactionRolledBack`, when a failed statement made SQLite roll the transaction of a share back.
 
 ### Changed
 
@@ -21,6 +22,7 @@ Releases of this module are tagged `dbkit/vX.Y.Z`.
 ### Fixed
 
 - A share rejects `BEGIN`, `COMMIT` and the other transaction statements, and a savepoint outside its own transactions, so no pooled connection stays inside a transaction.
+- On SQLite, a share's transaction rejects every statement once SQLite rolled it back by itself, so no write lands outside it. Its `Commit` then returns an error and its `Rollback` nil.
 
 ## [0.3.0] - 2026-10-15
 

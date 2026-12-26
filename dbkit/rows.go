@@ -3,6 +3,7 @@
 package dbkit
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -25,6 +26,10 @@ type Rows struct {
 	cause       atomic.Pointer[error]
 	finalErr    atomic.Pointer[error]
 	isAtEnd     bool
+	// txToCheck is the SQLite transaction the rows are read in, and nil elsewhere.
+	txToCheck *Tx
+	// txErr is why the read in txToCheck failed, or why it could not go on.
+	txErr error
 }
 
 // newRows wraps rows read under ctx, which cancel ends and releaseSlot frees, and closes them once ctx ends.
@@ -36,7 +41,7 @@ func newRows(ctx context.Context, cancel context.CancelFunc, releaseSlot func(),
 
 // Next prepares the next row for Scan and gives the slot back once the last result set ends.
 func (r *Rows) Next() bool {
-	if r.Rows.Next() {
+	if r.readRow() {
 		return true
 	}
 	if r.cause.Load() == nil {
@@ -46,6 +51,24 @@ func (r *Rows) Next() bool {
 		r.endRead()
 	}
 	return false
+}
+
+// readRow reads the next row, in a SQLite transaction only while it is open, and closes the rows when that fails.
+func (r *Rows) readRow() bool {
+	if r.txToCheck == nil {
+		return r.Rows.Next()
+	}
+	hasRow := false
+	r.txErr = r.txToCheck.runWhileOpen(r.ctx, func() error {
+		if hasRow = r.Rows.Next(); hasRow {
+			return nil
+		}
+		return r.Rows.Err()
+	})
+	if r.txErr != nil {
+		_ = r.Rows.Close()
+	}
+	return hasRow
 }
 
 // NextResultSet moves to the next result set and gives the slot back when none follows.
@@ -91,7 +114,7 @@ func (r *Rows) Err() error {
 
 // readErr returns the error of the read so far, the end of the statement context included.
 func (r *Rows) readErr() error {
-	err := r.Rows.Err()
+	err := cmp.Or(r.txErr, r.Rows.Err())
 	if cause := r.cause.Load(); err == nil && cause != nil && !r.isAtEnd {
 		err = *cause
 	}
