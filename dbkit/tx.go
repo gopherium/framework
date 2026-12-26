@@ -89,18 +89,20 @@ func (t *Tx) runWhileOpen(ctx context.Context, statement func() error) error {
 	return t.markRolledBack(statement())
 }
 
-// takeStatementSlot waits for the statement that runs, until ctx or the transaction ends, and not at all after that.
+// takeStatementSlot waits for the statement that runs, and takes no slot once ctx or the transaction ends.
 func (t *Tx) takeStatementSlot(ctx context.Context) error {
-	if err := t.endError(ctx); err != nil {
-		return err
-	}
 	select {
 	case t.statementSlot <- struct{}{}:
-		return nil
 	case <-t.endSignal.Done():
+		return t.endError(ctx)
 	case <-ctx.Done():
+		return t.endError(ctx)
 	}
-	return t.endError(ctx)
+	err := t.endError(ctx)
+	if err != nil {
+		t.releaseStatementSlot()
+	}
+	return err
 }
 
 // releaseStatementSlot lets the next statement run.

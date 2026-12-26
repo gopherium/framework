@@ -166,6 +166,31 @@ func TestAStatementStopsItsWaitForTheRunningOne(t *testing.T) {
 	}
 }
 
+func TestAStatementWhoseTurnComesAsCommitStartsDoesNotRun(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+
+	synctest.Test(t, func(t *testing.T) {
+		share, fake := shareOpen(t, dbkit.SQLite, shareOptions(1))
+		gate := fake.hold(shareRead)
+		tx := shareMustBegin(t, share)
+		commitErr := startCall(func() error {
+			if err := shareExec(context.Background(), tx, shareRead); err != nil {
+				return err
+			}
+			return tx.Commit()
+		})
+		synctest.Wait()
+		waitingErr := startCall(func() error { return shareExec(context.Background(), tx, shareSwapped, "a", "b") })
+		synctest.Wait()
+
+		close(gate)
+
+		assertSameError(t, "Commit()", <-commitErr, nil)
+		assertSameError(t, "the waiting Exec()", <-waitingErr, sql.ErrTxDone)
+		wantCalls(t, fake, "begin", "exec "+shareRead, "commit")
+	})
+}
+
 func TestAStatementOnAnEndedContextSendsNothing(t *testing.T) {
 	t.Parallel()
 
