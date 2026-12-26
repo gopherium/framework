@@ -3,10 +3,12 @@
 package dbkit_test
 
 import (
+	"cmp"
 	"context"
 	"database/sql/driver"
 	"io"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -17,6 +19,19 @@ type fakeError string
 // Error returns the error's text.
 func (e fakeError) Error() string {
 	return string(e)
+}
+
+// fakeCodeError is a failure of the fake driver that carries a SQLite result code.
+type fakeCodeError int
+
+// Error returns the code in the error's text.
+func (e fakeCodeError) Error() string {
+	return "fake: SQLite result code " + strconv.Itoa(int(e))
+}
+
+// Code returns the SQLite result code.
+func (e fakeCodeError) Code() int {
+	return int(e)
 }
 
 const (
@@ -45,14 +60,16 @@ var (
 
 // fakeDriver is a database/sql connector that records every call and holds the ones a test gates.
 type fakeDriver struct {
-	mu       sync.Mutex
-	calls    []fakeCall
-	answers  map[string]fakeAnswer
-	sets     []int
-	events   chan string
-	quiet    bool
-	rollback chan struct{}
-	commit   chan struct{}
+	mu          sync.Mutex
+	calls       []fakeCall
+	answers     map[string]fakeAnswer
+	sets        []int
+	events      chan string
+	quiet       bool
+	rollback    chan struct{}
+	commit      chan struct{}
+	commitErr   error
+	rollbackErr error
 }
 
 // fakeCall is one call the fake driver received.
@@ -145,7 +162,12 @@ func (f *fakeDriver) endGate(slot *chan struct{}) chan struct{} {
 
 // fail makes every call with text answer fakeBroken at once.
 func (f *fakeDriver) fail(text string) {
-	f.set(text, func(a *fakeAnswer) { a.err = fakeBroken })
+	f.failWith(text, fakeBroken)
+}
+
+// failWith makes every call with text answer err at once, and nil lets it run again.
+func (f *fakeDriver) failWith(text string, err error) {
+	f.set(text, func(a *fakeAnswer) { a.err = err })
 }
 
 // failRows makes every row read of a query with text answer fakeBroken.
@@ -322,8 +344,11 @@ func (r *fakeRows) Close() error {
 	return nil
 }
 
-// Next reads the next row of the current result set once the row gate lets it.
+// Next reads the next row of the current result set once the row gate lets it, and records a read the gate holds.
 func (r *fakeRows) Next(dest []driver.Value) error {
+	if r.answer.rowGate != nil {
+		r.driver.record(r.ctx, "read", r.text)
+	}
 	if err := fakeWait(r.ctx, r.answer.rowGate); err != nil {
 		return err
 	}
@@ -359,14 +384,14 @@ type fakeTx struct {
 	ctx    context.Context
 }
 
-// Commit records a commit and waits on the commit gate when one is set, or until the begin context ends.
+// Commit records a commit, waits on the commit gate or until the begin context ends, and answers the commit error set.
 func (t *fakeTx) Commit() error {
 	t.driver.event("commit", "")
-	return fakeWait(t.ctx, t.driver.endGate(&t.driver.commit))
+	return cmp.Or(fakeWait(t.ctx, t.driver.endGate(&t.driver.commit)), t.driver.commitErr)
 }
 
-// Rollback records a rollback and waits on the rollback gate when one is set, or until the begin context ends.
+// Rollback records a rollback, waits on its gate or until the begin context ends, and answers the rollback error set.
 func (t *fakeTx) Rollback() error {
 	t.driver.event("rollback", "")
-	return fakeWait(t.ctx, t.driver.endGate(&t.driver.rollback))
+	return cmp.Or(fakeWait(t.ctx, t.driver.endGate(&t.driver.rollback)), t.driver.rollbackErr)
 }

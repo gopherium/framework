@@ -42,6 +42,10 @@ func runFeature(t *testing.T, path string, initialize func(*godog.ScenarioContex
 	}
 }
 
+func TestRolledBackTransactionsOnSQLite(t *testing.T) {
+	runFeature(t, "rolled-back-transactions.feature", initializeRolledBackTransactions(t))
+}
+
 func TestVersionStatementsOnPostgreSQL(t *testing.T) {
 	runFeature(t, "version-statements.feature", initializeVersionStatements(t, postgresEngine{}))
 }
