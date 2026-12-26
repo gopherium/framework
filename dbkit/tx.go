@@ -12,14 +12,14 @@ import (
 
 // Tx is a transaction of a share that holds one slot until Commit, Rollback or the end of its context.
 type Tx struct {
-	share    *Share
-	ctx      context.Context
-	conn     *sql.Conn
-	tx       *sql.Tx
-	endBegin context.CancelFunc
-	cancel   context.CancelFunc
-	stop     func() bool
-	once     sync.Once
+	share      *Share
+	ctx        context.Context
+	conn       *sql.Conn
+	tx         *sql.Tx
+	endBegin   context.CancelFunc
+	cancel     context.CancelFunc
+	stopExpiry func() bool
+	once       sync.Once
 }
 
 // begin takes a connection within txCtx and starts on it a transaction that only the share rolls back.
@@ -29,9 +29,9 @@ func (s *Share) begin(txCtx context.Context, cancel context.CancelFunc) (*Tx, er
 		return nil, ended(txCtx, err)
 	}
 	beginCtx, endBegin := context.WithCancel(context.WithoutCancel(txCtx))
-	watch := context.AfterFunc(txCtx, endBegin)
+	stopEndBegin := context.AfterFunc(txCtx, endBegin)
 	tx, err := conn.BeginTx(beginCtx, nil)
-	if !watch() && err == nil {
+	if !stopEndBegin() && err == nil {
 		_ = tx.Rollback()
 		err = txCtx.Err()
 	}
@@ -41,7 +41,7 @@ func (s *Share) begin(txCtx context.Context, cancel context.CancelFunc) (*Tx, er
 		return nil, ended(txCtx, err)
 	}
 	t := &Tx{share: s, ctx: txCtx, conn: conn, tx: tx, endBegin: endBegin, cancel: cancel}
-	t.stop = context.AfterFunc(txCtx, t.expire)
+	t.stopExpiry = context.AfterFunc(txCtx, t.expire)
 	return t, nil
 }
 
@@ -73,13 +73,13 @@ func (t *Tx) Rollback() error {
 
 // finish ends the transaction with end within its context, or abandons it when the context has ended.
 func (t *Tx) finish(end func() error) error {
-	if !t.stop() {
+	if !t.stopExpiry() {
 		t.once.Do(t.abandon)
 		return fmt.Errorf("%w: %w", sql.ErrTxDone, t.ctx.Err())
 	}
-	watch := context.AfterFunc(t.ctx, t.endBegin)
+	stopEndBegin := context.AfterFunc(t.ctx, t.endBegin)
 	err := ended(t.ctx, end())
-	watch()
+	stopEndBegin()
 	t.once.Do(t.release)
 	return err
 }

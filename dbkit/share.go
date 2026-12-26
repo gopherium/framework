@@ -174,11 +174,11 @@ func (s *Share) exec(ctx context.Context, tx *Tx, query string, args []any) (sql
 	if err != nil {
 		return nil, err
 	}
-	give, err := s.take(stmtCtx, tx != nil)
+	releaseSlot, err := s.take(stmtCtx, tx != nil)
 	if err != nil {
 		return nil, err
 	}
-	defer give()
+	defer releaseSlot()
 	result, err := s.runner(tx).ExecContext(stmtCtx, text, args...)
 	return result, ended(stmtCtx, err)
 }
@@ -191,7 +191,7 @@ func (s *Share) query(ctx context.Context, tx *Tx, kind Kind, query string, args
 		cancel()
 		return nil, err
 	}
-	give, err := s.take(stmtCtx, tx != nil)
+	releaseSlot, err := s.take(stmtCtx, tx != nil)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -200,10 +200,10 @@ func (s *Share) query(ctx context.Context, tx *Tx, kind Kind, query string, args
 	if err != nil {
 		err = ended(stmtCtx, err)
 		cancel()
-		give()
+		releaseSlot()
 		return nil, err
 	}
-	return newRows(stmtCtx, cancel, give, rows), nil
+	return newRows(stmtCtx, cancel, releaseSlot, rows), nil
 }
 
 // runner returns the transaction tx runs on, or the handle when tx is nil.
@@ -252,19 +252,19 @@ func (s *Share) acquire(ctx context.Context) error {
 	}
 	select {
 	case s.slots <- struct{}{}:
-		return s.inTime(ctx)
+		return s.releaseSlotIfLate(ctx)
 	default:
 	}
 	select {
 	case s.slots <- struct{}{}:
-		return s.inTime(ctx)
+		return s.releaseSlotIfLate(ctx)
 	case <-ctx.Done():
 		return fmt.Errorf("%w: %w", ErrShareFull, ctx.Err())
 	}
 }
 
-// inTime gives a slot just taken back when ctx ended or reached its deadline while it was taken.
-func (s *Share) inTime(ctx context.Context) error {
+// releaseSlotIfLate gives a slot just taken back when ctx ended or reached its deadline while it was taken.
+func (s *Share) releaseSlotIfLate(ctx context.Context) error {
 	err := ctx.Err()
 	if end, ok := ctx.Deadline(); err == nil && ok && !time.Now().Before(end) {
 		err = context.DeadlineExceeded
