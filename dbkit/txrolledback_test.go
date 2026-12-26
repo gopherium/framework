@@ -357,7 +357,7 @@ func TestAStatementTheTransactionTimeoutStopsKeepsTheDeadlineError(t *testing.T)
 	}
 }
 
-func TestTheTransactionTimeoutEndsTheCheckOfAFailedStatement(t *testing.T) {
+func TestTheStatementTimeoutEndsTheCheckOfAFailedStatement(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -370,8 +370,8 @@ func TestTheTransactionTimeoutEndsTheCheckOfAFailedStatement(t *testing.T) {
 		if !errors.Is(err, fakeBroken) || errors.Is(err, dbkit.ErrTransactionRolledBack) {
 			t.Errorf("Exec() error = %v, want %v without the rolled back error", err, fakeBroken)
 		}
-		if took := time.Since(start); took != shareTransactionTimeout {
-			t.Errorf("Exec() took %v, want %v", took, shareTransactionTimeout)
+		if took := time.Since(start); took != shareStatementTimeout {
+			t.Errorf("Exec() took %v, want %v", took, shareStatementTimeout)
 		}
 	})
 }

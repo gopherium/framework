@@ -152,7 +152,9 @@ func (t *Tx) checkOpen() error {
 	if err := t.expiryError(); err != nil {
 		return err
 	}
-	_, err := t.tx.ExecContext(t.ctx, "BEGIN")
+	ctx, cancel := context.WithTimeout(t.ctx, t.share.statementTimeout)
+	defer cancel()
+	_, err := t.tx.ExecContext(ctx, "BEGIN")
 	if err == nil {
 		t.isRolledBack = true
 		return ErrTransactionRolledBack
