@@ -221,17 +221,48 @@ func TestOpenRowsEndOnceSQLiteRolledTheirTransactionBack(t *testing.T) {
 func TestCommitOfATransactionSQLiteRolledBackRollsBack(t *testing.T) {
 	t.Parallel()
 
-	for _, rollbackErr := range []error{nil, fakeBroken} {
-		share, tx, fake := beginFailingWrite(t, nil)
-		fake.rollbackErr = rollbackErr
-		assertRolledBack(t, "Exec()", shareExec(t.Context(), tx, shareWrite, 1))
+	share, tx, fake := beginFailingWrite(t, nil)
+	assertRolledBack(t, "Exec()", shareExec(t.Context(), tx, shareWrite, 1))
 
-		assertSameError(t, "Commit()", tx.Commit(), dbkit.ErrTransactionRolledBack)
+	assertSameError(t, "Commit()", tx.Commit(), dbkit.ErrTransactionRolledBack)
 
-		if fake.saw("commit", "") || !fake.saw("rollback", "") {
-			t.Errorf("driver calls = %v, want a rollback and no commit", fake.log())
-		}
-		txControlAssertFreeSlot(t, share)
+	if fake.saw("commit", "") || !fake.saw("rollback", "") {
+		t.Errorf("driver calls = %v, want a rollback and no commit", fake.log())
+	}
+	txControlAssertFreeSlot(t, share)
+}
+
+func TestCommitOfATransactionSQLiteRolledBackReturnsTheErrorOfItsEndToo(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		prepare func(tx *dbkit.Tx, fake *fakeDriver)
+		want    []error
+	}{
+		{"the rollback fails", func(_ *dbkit.Tx, fake *fakeDriver) { fake.rollbackErr = fakeBroken }, []error{fakeBroken}},
+		{"the transaction timed out", func(*dbkit.Tx, *fakeDriver) { time.Sleep(shareTransactionTimeout) },
+			[]error{sql.ErrTxDone, context.DeadlineExceeded}},
+		{"Rollback ended it", func(tx *dbkit.Tx, _ *fakeDriver) { _ = tx.Rollback() }, []error{sql.ErrTxDone}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				_, tx, fake := beginFailingWrite(t, nil)
+				assertRolledBack(t, "Exec()", shareExec(t.Context(), tx, shareWrite, 1))
+				c.prepare(tx, fake)
+				synctest.Wait()
+
+				err := tx.Commit()
+
+				for _, want := range append(c.want, dbkit.ErrTransactionRolledBack) {
+					if !errors.Is(err, want) {
+						t.Errorf("Commit() error = %v, want it to match %v", err, want)
+					}
+				}
+			})
+		})
 	}
 }
 

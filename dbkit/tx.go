@@ -178,7 +178,9 @@ func (t *Tx) Commit() error {
 	t.statementSlot <- struct{}{}
 	defer t.releaseStatementSlot()
 	if t.isRolledBack {
-		_ = t.finish(t.tx.Rollback)
+		if err := t.finish(t.tx.Rollback); err != nil {
+			return fmt.Errorf("%w: %w", ErrTransactionRolledBack, err)
+		}
 		return ErrTransactionRolledBack
 	}
 	err := t.finish(t.tx.Commit)
