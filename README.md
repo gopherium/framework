@@ -42,6 +42,8 @@ need and ignore the rest.
   wiring.
 - [`pluginkit/graphwire`](pluginkit/graphwire/) generates the GraphQL
   resolver root of an application from the schemas of its plugins.
+- [`pluginkit/link`](pluginkit/link/) links compiled plugins into a
+  program on a machine without Go.
 - [`postgresblob`](postgresblob/) is a gocloud.dev/blob driver that
   keeps a program's files in two tables of its PostgreSQL database.
 
