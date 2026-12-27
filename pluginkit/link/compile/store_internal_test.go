@@ -19,7 +19,7 @@ func releaseSettings() []debug.BuildSetting {
 		{Key: "-buildmode", Value: "exe"}, {Key: "-compiler", Value: "gc"}, {Key: "-gcflags", Value: "all=-dwarf=false"},
 		{Key: "-tags", Value: "embedweb"}, {Key: "-trimpath", Value: "true"}, {Key: "DefaultGODEBUG", Value: "http2client=0"},
 		{Key: "CGO_ENABLED", Value: "0"}, {Key: "GOARCH", Value: runtime.GOARCH}, {Key: "GOOS", Value: "linux"},
-		{Key: "GO" + strings.ToUpper(runtime.GOARCH), Value: "v1"}, {Key: "vcs", Value: "git"},
+		{Key: archEnvKey(runtime.GOARCH), Value: "v1"}, {Key: "vcs", Value: "git"},
 		{Key: "vcs.revision", Value: "0123abcd"}, {Key: "vcs.time", Value: "2026-12-27T10:00:00Z"},
 		{Key: "vcs.modified", Value: "false"},
 	}
@@ -77,6 +77,17 @@ func settingChange(key, value string) func(settings []debug.BuildSetting) []debu
 	return func(settings []debug.BuildSetting) []debug.BuildSetting {
 		settings = slices.DeleteFunc(settings, func(s debug.BuildSetting) bool { return s.Key == key })
 		return append(settings, debug.BuildSetting{Key: key, Value: value})
+	}
+}
+
+func TestArchEnvKeyIsTheOneTheGoCommandRecords(t *testing.T) {
+	for goarch, want := range map[string]string{
+		"386": "GO386", "amd64": "GOAMD64", "arm": "GOARM", "arm64": "GOARM64", "mips": "GOMIPS", "mipsle": "GOMIPS",
+		"mips64": "GOMIPS64", "mips64le": "GOMIPS64", "ppc64": "GOPPC64", "ppc64le": "GOPPC64", "riscv64": "GORISCV64",
+	} {
+		if got := archEnvKey(goarch); got != want {
+			t.Errorf("archEnvKey(%s) = %s, want %s", goarch, got, want)
+		}
 	}
 }
 
