@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package link
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+
+	"github.com/gopherium/framework/pluginkit/link/internal/filelist"
+	"github.com/gopherium/framework/pluginkit/link/internal/gotool"
+)
+
+// Options say how a program is linked.
+type Options struct {
+	// MaxProcs is how many processors the compiler and the linker use at once.
+	MaxProcs int
+	// Variables give a value to each string variable the linker set in the released program.
+	Variables []Variable
+}
+
+// Variable is a string variable of a program, such as main.version, and its value.
+type Variable struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// WriteProgram links inputs into the new file programFile and writes its record beside it, or leaves neither.
+func WriteProgram(ctx context.Context, inputs *Inputs, programFile string, opts Options) (Record, error) {
+	folder, name := filepath.Split(programFile)
+	folder, pathErr := filelist.RealPath(folder)
+	programFile = filepath.Join(folder, name)
+	variables, err := inputs.store.sortedVariables(opts.Variables)
+	if err := cmp.Or(pathErr, err, checkOptions(inputs.store, opts)); err != nil {
+		return Record{}, fmt.Errorf("link: %w", err)
+	}
+	workFolder, err := os.MkdirTemp(folder, "link-")
+	if err == nil {
+		defer func() { _ = os.RemoveAll(workFolder) }()
+		err = createRecord(programFile)
+	}
+	if err != nil {
+		return Record{}, fmt.Errorf("link: %w", err)
+	}
+	opts.Variables = variables
+	record := newRecord(inputs, variables)
+	err = linkProgram(ctx, inputs, workFolder, programFile, opts)
+	if err == nil {
+		record.ProgramChecksum, err = filelist.Checksum(programFile)
+		err = cmp.Or(err, record.write(programFile))
+	}
+	if err != nil {
+		_, _ = os.Remove(programFile), os.Remove(recordFile(programFile))
+		return Record{}, fmt.Errorf("link: %w", err)
+	}
+	return record, nil
+}
+
+// sortedVariables returns variables in the order the released program got them, or rejects others than those.
+func (s *Store) sortedVariables(variables []Variable) ([]Variable, error) {
+	releasedNames := s.list.VariableNames
+	sortedVariables := slices.Clone(variables)
+	slices.SortStableFunc(sortedVariables, func(a, b Variable) int {
+		return cmp.Compare(slices.Index(releasedNames, a.Name), slices.Index(releasedNames, b.Name))
+	})
+	var names []string
+	for _, variable := range sortedVariables {
+		names = append(names, variable.Name)
+	}
+	if !slices.Equal(names, releasedNames) {
+		return nil, fmt.Errorf("the variables %q are given a value, and the released program needs one for each of %q",
+			names, releasedNames)
+	}
+	return sortedVariables, nil
+}
+
+// checkOptions rejects opts with no processor and a store for another platform than this machine.
+func checkOptions(store *Store, opts Options) error {
+	if opts.MaxProcs < 1 {
+		return fmt.Errorf("MaxProcs is %d, and a link needs one processor at least", opts.MaxProcs)
+	}
+	if platform := runtime.GOOS + "/" + runtime.GOARCH; store.Platform != platform {
+		return fmt.Errorf("the store is for %s, and this machine is %s", store.Platform, platform)
+	}
+	return nil
+}
+
+// linkProgram compiles the main package with the plugins of inputs in workFolder and links it into programFile.
+func linkProgram(ctx context.Context, inputs *Inputs, workFolder, programFile string, opts Options) error {
+	mainPackage, err := writeMainPackage(inputs, workFolder)
+	if err != nil {
+		return err
+	}
+	list, archives, mainArchive := inputs.store.list, inputs.archives(), filepath.Join(workFolder, "main.a")
+	tools := gotool.Tools{
+		Folder: filepath.Join(list.Folder, filelist.ToolsFolder), WorkFolder: workFolder,
+		Settings: list.BuildInfo.Settings, MaxProcs: opts.MaxProcs,
+	}
+	if err := tools.Compile(ctx, mainPackage, archives, mainArchive); err != nil {
+		return err
+	}
+	source := gotool.ProgramSource{MainArchive: mainArchive, Archives: archives, BuildInfo: inputs.buildInfo()}
+	for _, variable := range opts.Variables {
+		source.Variables = append(source.Variables, variable.Name+"="+variable.Value)
+	}
+	return tools.Link(ctx, source, programFile)
+}
