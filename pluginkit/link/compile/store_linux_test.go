@@ -358,6 +358,46 @@ func TestAProgramWithAnEmptyFolderForPluginsHasAStore(t *testing.T) {
 	}
 }
 
+func TestAnotherSpellingOfItsPathsGivesTheSameStore(t *testing.T) {
+	t.Parallel()
+	source := newStoreSource(t)
+	want := writeStore(t, source).Checksum
+	source.Wiring.GoWiringPath = "./" + source.Wiring.GoWiringPath
+	source.Wiring.ManifestIndexPath = "cmd//greeter/plugins_index.json"
+	source.Wiring.Roots = []string{"./plugins/"}
+
+	if got := writeStore(t, source).Checksum; got != want {
+		t.Errorf("the store has the checksum %s, want %s as with clean paths", got, want)
+	}
+}
+
+func TestAStoreOfPluginsOutsideTheSourceIsRejectedAndChangesNoFile(t *testing.T) {
+	t.Parallel()
+	source, err := linktest.NewStoreSource(filepath.Join(t.TempDir(), "release"), "1.4.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.Wiring.Roots = []string{"../../shared"}
+	outputFolder := t.TempDir()
+	olderFile := filepath.Join(outputFolder, "shared", "welcome", "plugin.json")
+	pluginFolder := filepath.Join(source.ModuleFolder, "../../shared/welcome")
+	err = errors.Join(
+		os.CopyFS(pluginFolder, os.DirFS(filepath.Join(source.ModuleFolder, "plugins", "welcome"))),
+		os.MkdirAll(filepath.Dir(olderFile), 0o755), os.WriteFile(olderFile, []byte("older"), 0o644),
+		os.Mkdir(filepath.Join(outputFolder, "stores"), 0o755),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = compile.WriteStore(t.Context(), source, filepath.Join(outputFolder, "stores", "store"))
+
+	checkErrorMentions(t, err, `the path "../../shared" of the wiring`)
+	if data, err := os.ReadFile(olderFile); string(data) != "older" {
+		t.Errorf("the file outside the store holds %q, %v, want it as it was", data, err)
+	}
+}
+
 func TestAStoreIsMadeInTheTemporaryFolderOfTheGoCommand(t *testing.T) {
 	source, storeFolder := newStoreSource(t), filepath.Join(t.TempDir(), "store")
 	t.Chdir(t.TempDir())

@@ -58,6 +58,10 @@ func TestAStoreWithAListThatDoesNotFitIsRejected(t *testing.T) {
 		"a version that would break a line": {
 			oldText: `"1.4.0"`, newText: `"1.4.0\nplugin feed"`, want: `"1.4.0\nplugin feed" is no version`,
 		},
+		"a wiring that leaves the source of the program": {
+			oldText: `"cmd/greeter/plugins_gen.go"`, newText: `"../../plugins_gen.go"`,
+			want: `store.json: the path "../../plugins_gen.go" of the wiring`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			folder := writeStore(t, storeFiles)

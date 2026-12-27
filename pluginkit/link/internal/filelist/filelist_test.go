@@ -52,7 +52,7 @@ func storeWithoutFiles() filelist.Store {
 			EmbedFilesByPattern: map[string][]string{"plugins_index.json": {"plugins_index.json"}},
 		},
 		Wiring: wire.Config{
-			SDKImport: "example.com/greeter/sdk", GoWiringPath: "cmd/greeter/plugins_gen.go",
+			SDKImport: "example.com/greeter/sdk", GoWiringPath: "cmd/greeter/plugins_gen.go", TSWiringPath: "../unused.ts",
 			Roots: []string{"plugins"}, RegistrationList: true, Reserved: []string{"account"},
 		},
 	}
@@ -341,16 +341,4 @@ func TestAFileBehindASymlinkedFolderIsNeverRead(t *testing.T) {
 	}
 
 	checkDamageError(t, checkStore(folder), "tools/compile")
-}
-
-func TestTheGeneratedFilesAreThoseTheWiringNames(t *testing.T) {
-	wiring := wire.Config{
-		GoWiringPath: "cmd/greeter/plugins_gen.go", TSWiringPath: "../unused.ts", GoRegistryPath: "cmd/greeter/registry.go",
-	}
-
-	got := filelist.GeneratedFiles(wiring)
-
-	if want := []string{"cmd/greeter/plugins_gen.go", "cmd/greeter/registry.go"}; !slices.Equal(got, want) {
-		t.Errorf("GeneratedFiles() = %q, want %q", got, want)
-	}
 }

@@ -36,8 +36,12 @@ type StoreSource struct {
 
 // WriteStore compiles the packages of a program and writes them, with Go's compiler and linker, into the new folder.
 func WriteStore(ctx context.Context, source StoreSource, folder string) error {
-	source.Wiring = wiringWithoutFrontend(source.Wiring)
 	return runWithWorkFolder(func(workFolder string) error {
+		wiring, err := filelist.BackendWiring(source.Wiring)
+		if err != nil {
+			return err
+		}
+		source.Wiring = wiring
 		program, err := readProgram(ctx, source, workFolder)
 		if err != nil {
 			return err
@@ -160,15 +164,6 @@ func checkModules(packages []listedPackage, dependencies []*debug.Module) error 
 		}
 	}
 	return nil
-}
-
-// wiringWithoutFrontend returns wiring with its roots written out and the files for the browser left out.
-func wiringWithoutFrontend(wiring wire.Config) wire.Config {
-	if len(wiring.Roots) == 0 {
-		wiring.Roots = []string{"plugins"}
-	}
-	wiring.TSWiringPath, wiring.TSLicense, wiring.TSScreensPath, wiring.PackageJSONPath = "../unused.ts", "", "", ""
-	return wiring
 }
 
 // sourceFiles returns the slash paths of the main package's files and of each plugin's manifest, which a link reads.

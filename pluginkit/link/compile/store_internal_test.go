@@ -6,14 +6,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/gopherium/framework/pluginkit/wire"
 )
 
 // releaseSettings returns the settings of a program a store can give back.
@@ -80,28 +77,6 @@ func settingChange(key, value string) func(settings []debug.BuildSetting) []debu
 	return func(settings []debug.BuildSetting) []debug.BuildSetting {
 		settings = slices.DeleteFunc(settings, func(s debug.BuildSetting) bool { return s.Key == key })
 		return append(settings, debug.BuildSetting{Key: key, Value: value})
-	}
-}
-
-func TestTheWiringOfAStoreNamesNoFilesForTheBrowser(t *testing.T) {
-	wiring := wire.Config{
-		SDKImport: "example.com/greeter/sdk", FrontendSDK: "example-sdk", License: "Apache-2.0", TSLicense: "MIT",
-		GoWiringPath: "cmd/greeter/plugins_gen.go", TSWiringPath: "web/plugins.ts", TSScreensPath: "web/screens.ts",
-		PackageJSONPath: "web/package.json", RegistrationList: true, Reserved: []string{"account"},
-	}
-	want := wire.Config{
-		SDKImport: "example.com/greeter/sdk", FrontendSDK: "example-sdk", License: "Apache-2.0",
-		GoWiringPath: "cmd/greeter/plugins_gen.go", TSWiringPath: "../unused.ts", Roots: []string{"plugins"},
-		RegistrationList: true, Reserved: []string{"account"},
-	}
-
-	if got := wiringWithoutFrontend(wiring); !reflect.DeepEqual(got, want) {
-		t.Errorf("wiringWithoutFrontend() = %+v, want %+v", got, want)
-	}
-
-	wiring.Roots = []string{"plugins", "more"}
-	if got := wiringWithoutFrontend(wiring); !slices.Equal(got.Roots, wiring.Roots) {
-		t.Errorf("wiringWithoutFrontend() has the roots %q, want %q", got.Roots, wiring.Roots)
 	}
 }
 

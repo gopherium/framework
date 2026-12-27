@@ -9,7 +9,6 @@ import (
 	"os"
 	"regexp"
 	"runtime/debug"
-	"slices"
 
 	"github.com/gopherium/framework/pluginkit/wire"
 )
@@ -62,12 +61,6 @@ type Module struct {
 	Sum     string `json:"sum"`
 }
 
-// GeneratedFiles returns the slash paths of the files of a program a link writes again with wiring.
-func GeneratedFiles(wiring wire.Config) []string {
-	files := []string{wiring.GoWiringPath, wiring.ManifestIndexPath, wiring.GoRegistryPath}
-	return slices.DeleteFunc(files, func(file string) bool { return file == "" })
-}
-
 // Setting returns the build setting called key of the released program, empty when it has none.
 func (s *Store) Setting(key string) string {
 	for _, setting := range s.BuildInfo.Settings {
@@ -89,6 +82,10 @@ func ReadStore(folder string) (*Store, error) {
 	err := store.read(folder, storeFile, store, ToolsFolder+"compile", ToolsFolder+"link")
 	if err := cmp.Or(err, checkVersion(store.Version)); err != nil {
 		return nil, err
+	}
+	store.Wiring, err = BackendWiring(store.Wiring)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", storeFile, err)
 	}
 	return store, nil
 }
