@@ -766,6 +766,7 @@ func TestAPluginNeedsATemporaryFolder(t *testing.T) {
 	source := compile.PluginSource{StoreFolder: store.Folder, ModulePath: "example.com/hello", Version: "v0.1.0"}
 	folder := filepath.Join(t.TempDir(), "plugin")
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	t.Setenv("GOTMPDIR", "")
 
 	if err := compile.WritePlugin(t.Context(), source, folder); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("WritePlugin() = %v, want %v", err, fs.ErrNotExist)

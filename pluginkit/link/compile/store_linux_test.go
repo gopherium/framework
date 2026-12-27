@@ -450,6 +450,7 @@ func TestAStoppedStoreAnswersTheReasonOfTheStop(t *testing.T) {
 func TestAStoreNeedsATemporaryFolder(t *testing.T) {
 	source, folder := newStoreSource(t), filepath.Join(t.TempDir(), "store")
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	t.Setenv("GOTMPDIR", "")
 
 	if err := compile.WriteStore(t.Context(), source, folder); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("WriteStore() = %v, want %v", err, fs.ErrNotExist)
