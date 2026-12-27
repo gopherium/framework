@@ -533,3 +533,36 @@ func TestAStoppedLinkAnswersTheReasonOfTheStop(t *testing.T) {
 	}
 	checkFolderIsEmpty(t, folder)
 }
+
+// contextEndingAfterLink is a context that ends the second time its error is asked for with programFile linked.
+type contextEndingAfterLink struct {
+	context.Context
+	end         func()
+	programFile string
+	isLinked    bool
+}
+
+// Err returns why the context ended.
+func (c *contextEndingAfterLink) Err() error {
+	if c.isLinked {
+		c.end()
+	}
+	_, err := os.Stat(c.programFile)
+	c.isLinked = err == nil
+	return c.Context.Err()
+}
+
+func TestALinkStoppedAfterTheLinkerLeavesNothing(t *testing.T) {
+	t.Parallel()
+	folder, errStop := t.TempDir(), errors.New("the administrator stopped it")
+	programFile := filepath.Join(folder, "greeter")
+	parentCtx, cancel := context.WithCancelCause(t.Context())
+	ctx := &contextEndingAfterLink{Context: parentCtx, end: func() { cancel(errStop) }, programFile: programFile}
+
+	_, err := link.WriteProgram(ctx, newInputs(t, readStore(t)), programFile, releaseOptions)
+
+	if !errors.Is(err, errStop) || !ctx.isLinked {
+		t.Errorf("WriteProgram() = %v with the program linked: %v, want %v after the link", err, ctx.isLinked, errStop)
+	}
+	checkFolderIsEmpty(t, folder)
+}

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gopherium/framework/pluginkit/link/internal/filelist"
 	"github.com/gopherium/framework/pluginkit/wire"
@@ -342,15 +343,38 @@ func TestCheckFilesNamesAListThatChangedSinceItWasRead(t *testing.T) {
 	checkDamageError(t, store.CheckFiles(t.Context()), "store.json")
 }
 
-func TestAStoppedCheckAnswersTheReasonOfTheStop(t *testing.T) {
-	store, errStop := readStore(t, writeStore(t, storeFiles)), errors.New("the administrator stopped it")
-	ctx, cancel := context.WithCancelCause(t.Context())
-	cancel(errStop)
+func TestAStoppedCheckAnswersTheReasonOfTheStopAtOnce(t *testing.T) {
+	errStop := errors.New("the administrator stopped it")
+	for name, changeStore := range map[string]func(store *filelist.Store) error{
+		"before a file of a terabyte": func(store *filelist.Store) error {
+			return os.Truncate(store.Archives["example.com/words"], 1<<40)
+		},
+		"before the list": func(store *filelist.Store) error {
+			store.FileChecksums = nil
+			return nil
+		},
+		"in a folder that is gone": func(store *filelist.Store) error { return os.RemoveAll(store.Folder) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := readStore(t, writeStore(t, storeFiles))
+			if err := changeStore(store); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancelCause(t.Context())
+			cancel(errStop)
+			result := make(chan error, 1)
 
-	err := store.CheckFiles(ctx)
+			go func() { result <- store.CheckFiles(ctx) }()
 
-	if !errors.Is(err, errStop) || errors.Is(err, filelist.ErrFileDamaged) {
-		t.Errorf("CheckFiles() = %v, want %v alone", err, errStop)
+			select {
+			case err := <-result:
+				if !errors.Is(err, errStop) || errors.Is(err, filelist.ErrFileDamaged) {
+					t.Errorf("CheckFiles() = %v, want %v alone", err, errStop)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("CheckFiles() still reads a file 10 seconds after the stop")
+			}
+		})
 	}
 }
 

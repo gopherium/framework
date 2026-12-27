@@ -123,15 +123,27 @@ func (l *List) findArchives() error {
 	return nil
 }
 
-// CheckFiles rejects the first file by path, or else the list, that the folder lacks or holds with another content.
+// CheckFiles rejects a folder whose files or whose list changed since it was read, or returns why ctx ended.
 func (l *List) CheckFiles(ctx context.Context) error {
+	err := l.checkEachFile(ctx)
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	return err
+}
+
+// checkEachFile rejects the first file by path, or else the list, that is missing or changed, and stops when ctx ends.
+func (l *List) checkEachFile(ctx context.Context) error {
 	root, err := os.OpenRoot(l.Folder)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrFileDamaged, err)
 	}
 	defer func() { _ = root.Close() }()
 	for _, path := range slices.Sorted(maps.Keys(l.FileChecksums)) {
-		if err := cmp.Or(context.Cause(ctx), checkFile(root, path, l.FileChecksums[path])); err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := checkFile(root, path, l.FileChecksums[path]); err != nil {
 			return err
 		}
 	}
