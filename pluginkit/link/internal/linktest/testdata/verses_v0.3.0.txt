@@ -1,0 +1,14 @@
+A library only plugins use, in its next version.
+
+-- go.mod --
+module example.com/verses
+
+go 1.27
+-- verses.go --
+// Package verses holds verses.
+package verses
+
+// First returns the first verse.
+func First() string {
+	return "Roses are red, says verses 0.3.0."
+}

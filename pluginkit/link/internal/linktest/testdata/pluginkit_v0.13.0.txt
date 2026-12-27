@@ -1,0 +1,15 @@
+The package the list of greeter's plugins is written with, a stand-in for the brick of that name.
+
+-- go.mod --
+module github.com/gopherium/framework/pluginkit
+
+go 1.27
+-- registration.go --
+// Package pluginkit holds what the generated list of plugins is made of.
+package pluginkit
+
+// Registration is one plugin of the list.
+type Registration[D, P any] struct {
+	ID       string
+	Register func(D) (P, error)
+}

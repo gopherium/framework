@@ -1,0 +1,22 @@
+The library greeter shares with the plugins hello and letters, in the older version the plugins ask for.
+
+-- go.mod --
+module example.com/words
+
+go 1.27
+-- words.go --
+// Package words puts greetings together.
+package words
+
+// Greeting returns a greeting for name.
+func Greeting(name string) string {
+	return "Hello, " + name + ", with words 0.1.0."
+}
+-- titles/titles.go --
+// Package titles puts titles together.
+package titles
+
+// Title returns the title of a letter for name.
+func Title(name string) string {
+	return "A letter for " + name + "."
+}

@@ -1,0 +1,57 @@
+A plugin of two packages, one of them with embedded files, and a library greeter does not hold.
+
+-- go.mod --
+module example.com/poems
+
+go 1.27
+
+require (
+	example.com/greeter/sdk v0.4.0
+	example.com/verses v0.2.0
+)
+-- plugin.json --
+{
+	"id": "poems",
+	"name": "Poems",
+	"version": "0.3.0",
+	"backend": "example.com/poems"
+}
+-- poems.go --
+// Package poems greets with a poem.
+package poems
+
+import (
+	"example.com/greeter/sdk"
+	"example.com/poems/lines"
+	"example.com/verses"
+)
+
+// Register returns the plugin.
+func Register(sdk.Deps) (sdk.Plugin, error) {
+	second, err := lines.Second()
+	if err != nil {
+		return nil, err
+	}
+	return sdk.New("poems", verses.First()+" "+second), nil
+}
+-- lines/lines.go --
+// Package lines holds the lines of the poem.
+package lines
+
+import (
+	"embed"
+	"strings"
+)
+
+// texts holds the embedded lines.
+//
+//go:embed texts
+var texts embed.FS
+
+// Second returns the second line of the poem.
+func Second() (string, error) {
+	text, err := texts.ReadFile("texts/second.txt")
+	return strings.TrimSpace(string(text)), err
+}
+-- lines/texts/second.txt --
+Violets are blue, says the embedded file.

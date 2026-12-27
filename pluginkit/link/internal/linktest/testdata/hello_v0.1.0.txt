@@ -1,0 +1,31 @@
+A plugin of one package, which asks for an older version of words than greeter holds.
+
+-- go.mod --
+module example.com/hello
+
+go 1.27
+
+require (
+	example.com/greeter/sdk v0.4.0
+	example.com/words v0.1.0
+)
+-- plugin.json --
+{
+	"id": "hello",
+	"name": "Hello",
+	"version": "0.1.0",
+	"backend": "example.com/hello"
+}
+-- hello.go --
+// Package hello greets with a greeting of the library words.
+package hello
+
+import (
+	"example.com/greeter/sdk"
+	"example.com/words"
+)
+
+// Register returns the plugin.
+func Register(deps sdk.Deps) (sdk.Plugin, error) {
+	return sdk.New("hello", words.Greeting(deps.Name)), nil
+}

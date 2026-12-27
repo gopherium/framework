@@ -1,0 +1,16 @@
+A library greeter holds, which asks for an older version of the library words than greeter holds.
+
+-- go.mod --
+module example.com/phrases
+
+go 1.27
+
+require example.com/words v0.1.0
+-- phrases.go --
+// Package phrases puts words together.
+package phrases
+
+import "example.com/words"
+
+// Welcome returns a greeting for name.
+func Welcome(name string) string { return words.Greeting(name) }
