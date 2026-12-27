@@ -82,8 +82,6 @@ const listedFields = "ImportPath,Name,Dir,Export,Standard,Module," +
 // listedModule is what go list says about the module of a package.
 type listedModule struct {
 	Path, Version, Sum, GoVersion string
-	// Main reports whether the module is the one in the folder of the command.
-	Main bool
 }
 
 // packages returns the packages args name and all they import, each after the ones it imports.

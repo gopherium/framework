@@ -154,7 +154,7 @@ func checkModules(packages []listedPackage, dependencies []*debug.Module) error 
 	}
 	for _, pkg := range packages {
 		module := pkg.Module
-		if module != nil && !module.Main && module.Version != versions[module.Path] {
+		if module != nil && module.Version != versions[module.Path] {
 			return fmt.Errorf("the package %s comes from %s %s, and the program holds %s",
 				pkg.ImportPath, module.Path, module.Version, cmp.Or(versions[module.Path], "no version of it"))
 		}
