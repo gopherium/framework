@@ -36,28 +36,32 @@ func TestAToolRunsInASessionOfItsOwn(t *testing.T) {
 // errStop is why the tests stop a link.
 var errStop = errors.New("the administrator stopped it")
 
-// stoppedLinkError returns the error of a link that is stopped once script, its linker in folder, opens the file pipe.
+// stoppedLinkError returns the error of a link that is stopped once script, its linker in folder, writes into pipe.
 func stoppedLinkError(t *testing.T, folder, script string) error {
 	t.Helper()
 	pipeFile := filepath.Join(folder, "pipe")
 	if err := syscall.Mkfifo(pipeFile, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	pipe, err := os.OpenFile(pipeFile, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pipe.Close() }()
 	writeFakeLinker(t, folder, "cd \"${0%/*}\"\n"+script)
 	tools := gotool.Tools{Folder: folder, WorkFolder: t.TempDir(), MaxProcs: 1}
 	ctx, cancel := context.WithCancelCause(t.Context())
 	go func() {
-		pipe, _ := os.Open(pipeFile)
+		_, _ = pipe.Read(make([]byte, 1))
 		cancel(errStop)
-		_ = pipe.Close()
 	}()
 	return tools.Link(ctx, gotool.ProgramSource{}, filepath.Join(t.TempDir(), "linked"))
 }
 
 func TestAStoppedToolAnswersTheReasonOfTheStop(t *testing.T) {
 	for name, script := range map[string]string{
-		"it ends when it is asked to": "exec /bin/sleep 60 > pipe\n",
-		"it has to be killed":         "trap '' TERM\nexec /bin/sleep 60 > pipe\n",
+		"it ends when it is asked to": "echo > pipe\nexec /bin/sleep 60\n",
+		"it has to be killed":         "trap '' TERM\necho > pipe\nexec /bin/sleep 60\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -76,7 +80,7 @@ func TestAStoppedToolHasTimeToRemoveItsLockFile(t *testing.T) {
 	t.Parallel()
 	folder := t.TempDir()
 
-	err := stoppedLinkError(t, folder, "trap '/bin/rm lock; exit 1' TERM\n: > lock\n: > pipe\nwhile :; do :; done\n")
+	err := stoppedLinkError(t, folder, "trap '/bin/rm lock; exit 1' TERM\n: > lock\necho > pipe\nwhile :; do :; done\n")
 
 	if _, statErr := os.Stat(filepath.Join(folder, "lock")); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Errorf("the lock file answers %v after %v, want %v", statErr, err, fs.ErrNotExist)
