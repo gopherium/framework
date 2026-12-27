@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strings"
 )
 
 // recordFormat is the number of the record layout this package writes and reads.
@@ -39,11 +40,17 @@ type LinkedPlugin struct {
 	Checksum string `json:"checksum"`
 }
 
+// recordSuffix ends the name of every record and of no program.
+const recordSuffix = ".link-record.json"
+
 // recordFile returns the file of the record of the program in programFile.
-func recordFile(programFile string) string { return programFile + ".link-record.json" }
+func recordFile(programFile string) string { return programFile + recordSuffix }
 
 // createRecord creates the empty record of the new program programFile, which keeps a second link out of that file.
 func createRecord(programFile string) error {
+	if strings.HasSuffix(programFile, recordSuffix) {
+		return fmt.Errorf("%s is the name of a record, which a program cannot have", programFile)
+	}
 	if _, err := os.Lstat(programFile); !errors.Is(err, fs.ErrNotExist) {
 		return cmp.Or(err, fmt.Errorf("%s: %w", programFile, fs.ErrExist))
 	}

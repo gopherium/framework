@@ -454,6 +454,18 @@ func TestAnotherProgramStaysWhenTheSymlinkToTheFolderOfTheNewOneIsSwitched(t *te
 	checkFolderIsEmpty(t, newFolder)
 }
 
+func TestAProgramCannotTakeTheNameOfARecord(t *testing.T) {
+	t.Parallel()
+	inputs, folder := newInputs(t, readStore(t)), t.TempDir()
+
+	_, err := link.WriteProgram(t.Context(), inputs, filepath.Join(folder, "greeter.link-record.json"), releaseOptions)
+
+	if err == nil || !strings.Contains(err.Error(), "greeter.link-record.json is the name of a record") {
+		t.Errorf("WriteProgram() = %v, want an error about the name of a record", err)
+	}
+	checkFolderIsEmpty(t, folder)
+}
+
 func TestOnlyOneOfTwoLinksIntoAFileSucceeds(t *testing.T) {
 	t.Parallel()
 	inputs, programFile := newInputs(t, readStore(t)), filepath.Join(t.TempDir(), "greeter")
