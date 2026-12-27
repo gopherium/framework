@@ -196,6 +196,11 @@ test('writes zero bytes in the smallest unit', () => {
 	expect(formatBytes(0, unitSymbols)).toBe('0 B')
 })
 
+test('writes the unit symbols exactly as a screen hands them', () => {
+	expect(formatBytes(694, ['bytes', 'KiB'])).toBe('694 bytes')
+	expect(formatBytes(1024, ['bytes', 'KiB'])).toBe('1 KiB')
+})
+
 test('writes a number of bytes without decimals, or with the ones a screen asks for', () => {
 	rememberFormatLocale('es-ES')
 
