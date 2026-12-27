@@ -3,6 +3,7 @@ unleash:
   output-statuses: lct
   exclude-files:
     - '^graphwire/'
+    - '^link/'
 mutants:
   invert-logical:
     enabled: true

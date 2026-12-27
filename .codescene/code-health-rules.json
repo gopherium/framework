@@ -13,6 +13,19 @@
         { "name": "String Heavy Function Arguments", "weight": 0.0 },
         { "name": "Primitive Obsession", "weight": 0.0 }
       ]
+    },
+    {
+      "matching_content_path": "pluginkit/link/internal/filelist/*.go",
+      "rules": [
+        { "name": "String Heavy Function Arguments", "weight": 0.0 }
+      ]
+    },
+    {
+      "matching_content_path": "pluginkit/link/internal/linktest/*.go",
+      "rules": [
+        { "name": "String Heavy Function Arguments", "weight": 0.0 },
+        { "name": "Primitive Obsession", "weight": 0.0 }
+      ]
     }
   ]
 }

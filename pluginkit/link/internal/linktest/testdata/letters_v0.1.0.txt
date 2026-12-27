@@ -1,0 +1,31 @@
+A plugin with a package of words that greeter does not use, which asks for an older version than greeter holds.
+
+-- go.mod --
+module example.com/letters
+
+go 1.27
+
+require (
+	example.com/greeter/sdk v0.4.0
+	example.com/words v0.1.0
+)
+-- plugin.json --
+{
+	"id": "letters",
+	"name": "Letters",
+	"version": "0.1.0",
+	"backend": "example.com/letters"
+}
+-- letters.go --
+// Package letters greets with the title of a letter.
+package letters
+
+import (
+	"example.com/greeter/sdk"
+	"example.com/words/titles"
+)
+
+// Register returns the plugin.
+func Register(deps sdk.Deps) (sdk.Plugin, error) {
+	return sdk.New("letters", titles.Title(deps.Name)), nil
+}

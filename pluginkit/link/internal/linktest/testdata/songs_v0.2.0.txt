@@ -1,0 +1,31 @@
+A plugin with a newer version of the library verses than poems.
+
+-- go.mod --
+module example.com/songs
+
+go 1.27
+
+require (
+	example.com/greeter/sdk v0.4.0
+	example.com/verses v0.3.0
+)
+-- plugin.json --
+{
+	"id": "songs",
+	"name": "Songs",
+	"version": "0.2.0",
+	"backend": "example.com/songs"
+}
+-- songs.go --
+// Package songs greets with a song.
+package songs
+
+import (
+	"example.com/greeter/sdk"
+	"example.com/verses"
+)
+
+// Register returns the plugin.
+func Register(sdk.Deps) (sdk.Plugin, error) {
+	return sdk.New("songs", "La la la. "+verses.First()), nil
+}

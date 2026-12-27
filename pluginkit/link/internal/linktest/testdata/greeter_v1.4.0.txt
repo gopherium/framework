@@ -1,0 +1,80 @@
+The program greeter, which greets with each of its plugins.
+
+-- go.mod --
+module example.com/greeter
+
+go 1.27.5
+
+godebug default=go1.26
+
+require (
+	example.com/greeter/sdk v0.4.0
+	example.com/phrases v0.1.0
+	example.com/words v0.2.0
+	github.com/gopherium/framework/pluginkit v0.13.0
+)
+
+replace example.com/greeter/sdk => ./sdk
+-- cmd/greeter/main.go --
+// Command greeter prints its build name and commit, the list of its plugins and the greeting of each.
+package main
+
+import (
+	_ "embed"
+	"fmt"
+	"os"
+
+	"example.com/greeter/internal/doorbell"
+	"example.com/greeter/sdk"
+)
+
+// The name and the commit of this build, which the linker sets.
+var (
+	buildName = "unnamed"
+	commit    = "unknown"
+)
+
+// pluginsIndex lists the manifest of every plugin.
+//
+//go:embed plugins_index.json
+var pluginsIndex string
+
+func main() {
+	fmt.Println(doorbell.Sound, "greeter build", buildName)
+	fmt.Println("from the commit", commit)
+	fmt.Print(pluginsIndex)
+	for _, registration := range pluginRegistrations {
+		plugin, err := registration.Register(sdk.Deps{Name: "Maria Perez"})
+		if err != nil {
+			fmt.Println(registration.ID, "failed:", err)
+			os.Exit(1)
+		}
+		fmt.Println(plugin.ID(), "says:", plugin.Greeting())
+	}
+}
+-- internal/doorbell/doorbell.go --
+// Package doorbell is for greeter alone.
+package doorbell
+
+// Sound is what the doorbell of greeter sounds like.
+const Sound = "Ding dong."
+-- plugins/welcome/plugin.json --
+{
+	"id": "welcome",
+	"name": "Welcome",
+	"version": "1.4.0",
+	"backend": "example.com/greeter/plugins/welcome"
+}
+-- plugins/welcome/welcome.go --
+// Package welcome is the plugin that comes with greeter.
+package welcome
+
+import (
+	"example.com/greeter/sdk"
+	"example.com/phrases"
+)
+
+// Register returns the plugin.
+func Register(deps sdk.Deps) (sdk.Plugin, error) {
+	return sdk.New("welcome", phrases.Welcome(deps.Name)), nil
+}

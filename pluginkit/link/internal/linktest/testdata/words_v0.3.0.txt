@@ -1,0 +1,19 @@
+The library greeter and the plugin hello share, in a version newer than the one greeter holds.
+
+-- go.mod --
+module example.com/words
+
+go 1.27
+-- words.go --
+// Package words puts greetings together.
+package words
+
+// Greeting returns a greeting for name.
+func Greeting(name string) string {
+	return "Hello, " + name + ", with words 0.3.0."
+}
+
+// Farewell returns a farewell for name.
+func Farewell(name string) string {
+	return "Goodbye, " + name + "."
+}

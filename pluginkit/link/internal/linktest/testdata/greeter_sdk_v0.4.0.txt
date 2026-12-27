@@ -1,0 +1,43 @@
+The package every plugin of greeter imports, a module of its own beside greeter.
+
+-- go.mod --
+module example.com/greeter/sdk
+
+go 1.27
+-- letters/letters.go --
+// Package letters is a part of the SDK that greeter itself does not use.
+package letters
+
+// First is the first letter.
+const First = "a"
+-- sdk.go --
+// Package sdk is what a plugin of greeter gets and gives.
+package sdk
+
+// Deps is what greeter gives a plugin.
+type Deps struct {
+	// Name is who is greeted.
+	Name string
+}
+
+// Plugin is one plugin of greeter.
+type Plugin interface {
+	ID() string
+	Greeting() string
+}
+
+// textPlugin is a plugin with one greeting.
+type textPlugin struct {
+	id, greeting string
+}
+
+// New returns the plugin id, which greets with greeting.
+func New(id, greeting string) Plugin {
+	return textPlugin{id: id, greeting: greeting}
+}
+
+// ID returns the id of the plugin.
+func (p textPlugin) ID() string { return p.id }
+
+// Greeting returns the greeting of the plugin.
+func (p textPlugin) Greeting() string { return p.greeting }
