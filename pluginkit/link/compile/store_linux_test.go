@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gopherium/framework/pluginkit/link"
 	"github.com/gopherium/framework/pluginkit/link/compile"
 	"github.com/gopherium/framework/pluginkit/link/internal/filelist"
 	"github.com/gopherium/framework/pluginkit/link/internal/linktest"
@@ -395,6 +396,23 @@ func TestAStoreOfPluginsOutsideTheSourceIsRejectedAndChangesNoFile(t *testing.T)
 	checkErrorMentions(t, err, `the path "../../shared" of the wiring`)
 	if data, err := os.ReadFile(olderFile); string(data) != "older" {
 		t.Errorf("the file outside the store holds %q, %v, want it as it was", data, err)
+	}
+}
+
+func TestAProgramThatGotAVariableTwiceHasAStore(t *testing.T) {
+	t.Parallel()
+	source := newStoreSource(t)
+	source.Variables = []link.Variable{
+		{Name: "main.buildName", Value: "candidate"}, {Name: "main.commit", Value: "0123abcd"},
+		{Name: "main.buildName", Value: "official"},
+	}
+	rebuildProgram(t, source, append(slices.Clone(linktest.ReleaseFlags), "-ldflags=-s -w -buildid= "+
+		"-X main.buildName=candidate -X main.commit=0123abcd -X main.buildName=official")...)
+
+	store := writeStore(t, source)
+
+	if want := []string{"main.buildName", "main.commit", "main.buildName"}; !slices.Equal(store.VariableNames, want) {
+		t.Errorf("the store names the variables %q, want %q", store.VariableNames, want)
 	}
 }
 

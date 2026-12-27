@@ -62,18 +62,21 @@ func WriteProgram(ctx context.Context, inputs *Inputs, programFile string, opts 
 
 // sortedVariables returns variables in the order the released program got them, or rejects others than those.
 func (s *Store) sortedVariables(variables []Variable) ([]Variable, error) {
-	releasedNames := s.list.VariableNames
-	sortedVariables := slices.Clone(variables)
-	slices.SortStableFunc(sortedVariables, func(a, b Variable) int {
-		return cmp.Compare(slices.Index(releasedNames, a.Name), slices.Index(releasedNames, b.Name))
-	})
 	var names []string
-	for _, variable := range sortedVariables {
+	valuesByName := map[string][]string{}
+	for _, variable := range variables {
 		names = append(names, variable.Name)
+		valuesByName[variable.Name] = append(valuesByName[variable.Name], variable.Value)
 	}
-	if !slices.Equal(names, releasedNames) {
+	releasedNames := s.list.VariableNames
+	if !slices.Equal(slices.Sorted(slices.Values(names)), slices.Sorted(slices.Values(releasedNames))) {
 		return nil, fmt.Errorf("the variables %q are given a value, and the released program needs one for each of %q",
 			names, releasedNames)
+	}
+	var sortedVariables []Variable
+	for _, name := range releasedNames {
+		sortedVariables = append(sortedVariables, Variable{Name: name, Value: valuesByName[name][0]})
+		valuesByName[name] = valuesByName[name][1:]
 	}
 	return sortedVariables, nil
 }

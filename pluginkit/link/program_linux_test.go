@@ -295,7 +295,7 @@ func TestALinkWithOptionsThatDoNotFitLeavesNothing(t *testing.T) {
 		},
 		"a variable with two values": {
 			opts:      link.Options{MaxProcs: 1, Variables: []link.Variable{buildName, commit, buildName}},
-			wantTexts: []string{`["main.buildName" "main.buildName" "main.commit"]`},
+			wantTexts: []string{`["main.buildName" "main.commit" "main.buildName"]`},
 		},
 		"a value for a variable the release did not set": {
 			opts:      link.Options{MaxProcs: 1, Variables: []link.Variable{buildName, commit, {Name: "main.author"}}},
