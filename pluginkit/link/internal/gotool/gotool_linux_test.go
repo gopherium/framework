@@ -198,8 +198,9 @@ func TestCompileRejectsAFolderWhoseNameWouldStayInTheProgram(t *testing.T) {
 
 	err := tools.Compile(t.Context(), wordsPackage(folder, "words.go"), nil, filepath.Join(tools.WorkFolder, "words.a"))
 
-	if err == nil || !strings.Contains(err.Error(), folder) || !strings.Contains(err.Error(), "semicolon") {
-		t.Errorf("Compile() = %v, want an error about the semicolon in %s", err, folder)
+	want := "the folder " + folder + " out of a program, for it holds a semicolon"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Compile() = %v, want an error with %q", err, want)
 	}
 }
 
@@ -235,10 +236,11 @@ func TestToolsGetNoSettingOfTheMachine(t *testing.T) {
 	if !errors.As(err, &toolErr) {
 		t.Fatalf("Link() = %v, want a *gotool.Error", err)
 	}
+	shellVariables := []string{"PWD", "_", "SHLVL"}
 	env := []string{}
 	for line := range strings.Lines(toolErr.Output) {
 		name, _, _ := strings.Cut(strings.TrimSpace(line), "=")
-		if name != "PWD" && name != "_" && name != "SHLVL" {
+		if !slices.Contains(shellVariables, name) {
 			env = append(env, strings.TrimSpace(line))
 		}
 	}

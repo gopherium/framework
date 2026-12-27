@@ -63,13 +63,17 @@ func TestAPluginHoldsOnlyThePackagesItBrings(t *testing.T) {
 	if !slices.Equal(packages, wantPackages) {
 		t.Errorf("the plugin holds the packages %q, want %q", packages, wantPackages)
 	}
-	if plugin.ProgramVersion != "1.4.0" || plugin.StoreChecksum != store.Checksum {
-		t.Errorf("the plugin is for %s, store %s, want 1.4.0, %s",
-			plugin.ProgramVersion, plugin.StoreChecksum, store.Checksum)
+	got := []string{plugin.ProgramVersion, plugin.StoreChecksum, plugin.Manifest.ID, plugin.Manifest.Version}
+	if want := []string{"1.4.0", store.Checksum, "poems", "0.3.0"}; !slices.Equal(got, want) {
+		t.Errorf("the program, the store and the plugin are %q, want %q", got, want)
 	}
-	if plugin.Manifest.ID != "poems" || plugin.Manifest.Version != "0.3.0" {
-		t.Errorf("the plugin is %s %s, want poems 0.3.0", plugin.Manifest.ID, plugin.Manifest.Version)
-	}
+}
+
+func TestAPluginNamesTheModulesItBrings(t *testing.T) {
+	t.Parallel()
+
+	plugin := writePlugin(t, readStore(t), "example.com/poems", "v0.3.0")
+
 	var modules []string
 	for _, module := range plugin.Modules {
 		modules = append(modules, module.Path+" "+module.Version)
@@ -94,17 +98,71 @@ func TestTheSamePluginGivesTheSameFiles(t *testing.T) {
 	}
 }
 
-func TestAPluginThatDoesNotFitTheProgramIsRejected(t *testing.T) {
-	t.Parallel()
+// rejectedPlugin is a plugin that WritePlugin rejects, and what its error is and holds.
+type rejectedPlugin struct {
+	id, importPath, greetingExpr string
+	modules                      []string
+	// changedFiles replace files of a plugin that fits, and an empty text leaves the file out.
+	changedFiles map[string]string
+	wantErr      error
+	wantTexts    []string
+}
+
+// source returns what the plugin is compiled from against store, after its module is served.
+func (p rejectedPlugin) source(t *testing.T, store *filelist.Store) compile.PluginSource {
+	t.Helper()
+	importPath, greetingExpr := cmp.Or(p.importPath, "strings"), cmp.Or(p.greetingExpr, "strings.ToUpper(deps.Name)")
+	files := linktest.PluginFiles(p.id, importPath, greetingExpr, p.modules...)
+	maps.Copy(files, p.changedFiles)
+	maps.DeleteFunc(files, func(_, text string) bool { return text == "" })
+	if err := linktest.AddModule("example.com/"+p.id, "v0.1.0", files); err != nil {
+		t.Fatal(err)
+	}
+	return compile.PluginSource{StoreFolder: store.Folder, ModulePath: "example.com/" + p.id, Version: "v0.1.0"}
+}
+
+// checkPluginsAreRejected checks that WritePlugin rejects each of plugins and leaves no folder.
+func checkPluginsAreRejected(t *testing.T, plugins map[string]rejectedPlugin) {
+	t.Helper()
 	store := readStore(t)
-	tests := map[string]struct {
-		id, importPath, greetingExpr string
-		modules                      []string
-		// changedFiles replace files of a plugin that fits, and an empty text leaves the file out.
-		changedFiles map[string]string
-		wantErr      error
-		wantTexts    []string
-	}{
+	for name, plugin := range plugins {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			source, folder := plugin.source(t, store), filepath.Join(t.TempDir(), "plugin")
+
+			err := compile.WritePlugin(t.Context(), source, folder)
+
+			checkErrorMentions(t, err, append(plugin.wantTexts, "compile: ")...)
+			if plugin.wantErr != nil && !errors.Is(err, plugin.wantErr) {
+				t.Errorf("WritePlugin() = %v, want %v", err, plugin.wantErr)
+			}
+			if _, err := os.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the folder of the plugin answers %v, want %v", err, fs.ErrNotExist)
+			}
+		})
+	}
+}
+
+func TestAPluginThatNeedsANewerLibraryIsRejected(t *testing.T) {
+	t.Parallel()
+	err := errors.Join(
+		linktest.AddModule("example.com/sayings", "v0.1.0", map[string]string{
+			"go.mod": "module example.com/sayings\n\ngo 1.27\n\nrequire example.com/words v0.3.0\n",
+			"sayings.go": "package sayings\n\nimport \"example.com/words\"\n\n" +
+				"func Text(name string) string { return words.Greeting(name) }\n",
+		}),
+		linktest.AddModule("example.com/words", "v0.4.0", map[string]string{
+			"go.mod": "module example.com/words\n", "letters/letters.go": "package letters\n",
+		}),
+		linktest.AddModule("example.com", "v0.1.0", map[string]string{
+			"go.mod":         "module example.com\n",
+			"words/words.go": "package words\n\nfunc Greeting(name string) string { return name }\n",
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPluginsAreRejected(t, map[string]rejectedPlugin{
 		"it needs a newer version of a library of the program": {
 			id: "newerlibrary", importPath: "example.com/words", greetingExpr: "words.Farewell(deps.Name)",
 			modules: []string{"example.com/words v0.3.0"},
@@ -126,6 +184,12 @@ func TestAPluginThatDoesNotFitTheProgramIsRejected(t *testing.T) {
 			wantErr:   compile.ErrNewerModuleNeeded,
 			wantTexts: []string{"example.com v0.1.0", "the package example.com/words from another module"},
 		},
+	})
+}
+
+func TestAPluginThatNeedsAnotherMachineIsRejected(t *testing.T) {
+	t.Parallel()
+	checkPluginsAreRejected(t, map[string]rejectedPlugin{
 		"it is written for a newer Go": {
 			id: "newergo", changedFiles: map[string]string{
 				"go.mod": "module example.com/newergo\n\ngo 1.99.0\n\nrequire example.com/greeter/sdk v0.4.0\n",
@@ -144,6 +208,12 @@ func TestAPluginThatDoesNotFitTheProgramIsRejected(t *testing.T) {
 			},
 			wantTexts: []string{"the program needs the loader"},
 		},
+	})
+}
+
+func TestAPluginThatImportsAPackageOutOfItsReachIsRejected(t *testing.T) {
+	t.Parallel()
+	checkPluginsAreRejected(t, map[string]rejectedPlugin{
 		"it imports an internal package of the program": {
 			id: "importsinternal", importPath: "example.com/greeter/internal/doorbell", greetingExpr: "doorbell.Sound",
 			modules:   []string{"example.com/greeter v1.4.0"},
@@ -162,6 +232,40 @@ func TestAPluginThatDoesNotFitTheProgramIsRejected(t *testing.T) {
 			id: "importsarchivetar", importPath: "archive/tar", greetingExpr: "tar.ErrHeader.Error()",
 			wantTexts: []string{"archive/tar", "store"},
 		},
+	})
+}
+
+func TestAPluginWithALibraryNoGoModRequiresIsRejected(t *testing.T) {
+	t.Parallel()
+	err := errors.Join(
+		linktest.AddModule("example.com/unrequired", "v0.1.0", map[string]string{
+			"go.mod": "module example.com/unrequired\n", "unrequired.go": "package unrequired\n\nconst Text = \"\"\n",
+		}),
+		linktest.AddModule("example.com/questions", "v0.1.0", map[string]string{
+			"go.mod":       "module example.com/questions\n\ngo 1.27\n\nrequire example.com/answers v0.1.0\n",
+			"questions.go": "package questions\n\nimport \"example.com/answers\"\n\nconst Text = answers.Text\n",
+		}),
+		linktest.AddModule("example.com/answers", "v0.1.0", map[string]string{
+			"go.mod":     "module example.com/answers\n\ngo 1.27\n\nrequire example.com/questions v0.1.0\n",
+			"answers.go": "package answers\n\nconst Text = \"\"\n",
+		}),
+		linktest.AddModule("example.com/ballads", "v0.1.0", map[string]string{
+			"go.mod": "module example.com/ballads\n\ngo 1.27\n", "ballads.go": "package ballads\n\nconst Text = \"\"\n",
+		}),
+		linktest.AddModule("example.com/ballads", "v0.2.0", map[string]string{
+			"go.mod":           "module example.com/ballads\n\ngo 1.27\n",
+			"ballads.go":       "package ballads\n\nimport \"example.com/unrequired\"\n\nconst Text = unrequired.Text\n",
+			"encore/encore.go": "package encore\n\nconst Text = \"\"\n",
+		}),
+		linktest.AddModule("example.com/concert", "v0.1.0", map[string]string{
+			"go.mod":     "module example.com/concert\n\ngo 1.27\n\nrequire example.com/ballads v0.2.0\n",
+			"concert.go": "package concert\n\nimport \"example.com/ballads\"\n\nconst Text = ballads.Text\n",
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPluginsAreRejected(t, map[string]rejectedPlugin{
 		"it imports a library its go.mod does not require": {
 			id: "norequirement", importPath: "example.com/unrequired", greetingExpr: "unrequired.Text",
 			wantTexts: []string{"that a go.mod requires", "package example.com/unrequired:"},
@@ -180,6 +284,12 @@ func TestAPluginThatDoesNotFitTheProgramIsRejected(t *testing.T) {
 			modules:   []string{"example.com/concert v0.1.0", "example.com/ballads v0.1.0"},
 			wantTexts: []string{"that a go.mod requires", "package example.com/unrequired:"},
 		},
+	})
+}
+
+func TestAPluginWithFilesThatDoNotFitIsRejected(t *testing.T) {
+	t.Parallel()
+	checkPluginsAreRejected(t, map[string]rejectedPlugin{
 		"it holds assembly": {
 			id: "assembly", importPath: "example.com/assembly/sums", greetingExpr: "string(rune(sums.Seven()))",
 			changedFiles: map[string]string{
@@ -201,6 +311,20 @@ func TestAPluginThatDoesNotFitTheProgramIsRejected(t *testing.T) {
 			id: "embedsoutside", changedFiles: map[string]string{"embedsoutside.go": sourceEmbeddingOutsideFile},
 			wantTexts: []string{"../../outside.txt", "invalid pattern"},
 		},
+		"it holds an object file": {
+			id: "objectfile", changedFiles: map[string]string{"data.syso": "an object file"},
+			wantTexts: []string{"example.com/objectfile", "data.syso"},
+		},
+		"it is a program": {
+			id: "mainpackage", changedFiles: map[string]string{"mainpackage.go": "package main\n\nfunc main() {}\n"},
+			wantTexts: []string{"example.com/mainpackage", "program"},
+		},
+	})
+}
+
+func TestAPluginWithCodeThatDoesNotFitIsRejected(t *testing.T) {
+	t.Parallel()
+	checkPluginsAreRejected(t, map[string]rejectedPlugin{
 		"it does not compile": {
 			id: "compileerror", importPath: "example.com/words", greetingExpr: "words.Greting(deps.Name)",
 			modules:   []string{"example.com/words v0.2.0"},
@@ -215,10 +339,6 @@ func TestAPluginThatDoesNotFitTheProgramIsRejected(t *testing.T) {
 			id: "missingbody", changedFiles: map[string]string{"sums.go": "package missingbody\n\nfunc sum() int\n"},
 			wantTexts: []string{"sums.go:3:6", "missing function body"},
 		},
-		"it holds an object file": {
-			id: "objectfile", changedFiles: map[string]string{"data.syso": "an object file"},
-			wantTexts: []string{"example.com/objectfile", "data.syso"},
-		},
 		"it uses a function the runtime keeps to itself": {
 			id: "usesruntime", changedFiles: map[string]string{"usesruntime.go": sourceCallingRuntime},
 			wantTexts: []string{"version 1.4.0", "example.com/usesruntime", "runtime.schedtrace"},
@@ -227,10 +347,12 @@ func TestAPluginThatDoesNotFitTheProgramIsRejected(t *testing.T) {
 			id: "noregister", changedFiles: map[string]string{"noregister.go": "package noregister\n"},
 			wantTexts: []string{"version 1.4.0", "undefined: noregister.Register"},
 		},
-		"it is a program": {
-			id: "mainpackage", changedFiles: map[string]string{"mainpackage.go": "package main\n\nfunc main() {}\n"},
-			wantTexts: []string{"example.com/mainpackage", "program"},
-		},
+	})
+}
+
+func TestAPluginWithAManifestThatDoesNotFitIsRejected(t *testing.T) {
+	t.Parallel()
+	checkPluginsAreRejected(t, map[string]rejectedPlugin{
 		"it has no manifest": {
 			id: "nomanifest", changedFiles: map[string]string{"plugin.json": ""}, wantTexts: []string{"plugin.json"},
 		},
@@ -266,6 +388,30 @@ func TestAPluginThatDoesNotFitTheProgramIsRejected(t *testing.T) {
 			},
 			wantTexts: []string{"screens", "only Go packages"},
 		},
+		"its id is that of a built-in plugin": {
+			id: "builtinid", changedFiles: map[string]string{
+				"plugin.json": linktest.PluginManifest("welcome", "0.1.0", "example.com/builtinid"),
+			},
+			wantErr: link.ErrPluginConflict, wantTexts: []string{"welcome"},
+		},
+		"its id is reserved by the program": {
+			id: "reservedid", changedFiles: map[string]string{
+				"plugin.json": linktest.PluginManifest("account", "0.1.0", "example.com/reservedid"),
+			},
+			wantTexts: []string{"account", "reserved"},
+		},
+	})
+}
+
+func TestAPluginWhoseManifestNamesOtherCodeIsRejected(t *testing.T) {
+	t.Parallel()
+	err := linktest.AddModule("example.com/laterbackend", "v0.2.0", map[string]string{
+		"go.mod": "module example.com/laterbackend\n", "plugin/plugin.go": "package plugin\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPluginsAreRejected(t, map[string]rejectedPlugin{
 		"its manifest names code of another module": {
 			id: "otherbackend", modules: []string{"example.com/verses v0.2.0"}, changedFiles: map[string]string{
 				"plugin.json": linktest.PluginManifest("otherbackend", "0.1.0", "example.com/verses"),
@@ -297,94 +443,7 @@ func TestAPluginThatDoesNotFitTheProgramIsRejected(t *testing.T) {
 			},
 			wantTexts: []string{"example.com/patternbackend/..."},
 		},
-		"its id is that of a built-in plugin": {
-			id: "builtinid", changedFiles: map[string]string{
-				"plugin.json": linktest.PluginManifest("welcome", "0.1.0", "example.com/builtinid"),
-			},
-			wantErr: link.ErrPluginConflict, wantTexts: []string{"welcome"},
-		},
-		"its id is reserved by the program": {
-			id: "reservedid", changedFiles: map[string]string{
-				"plugin.json": linktest.PluginManifest("account", "0.1.0", "example.com/reservedid"),
-			},
-			wantTexts: []string{"account", "reserved"},
-		},
-	}
-	err := errors.Join(
-		linktest.AddModule("example.com/unrequired", "v0.1.0", map[string]string{
-			"go.mod": "module example.com/unrequired\n", "unrequired.go": "package unrequired\n\nconst Text = \"\"\n",
-		}),
-		linktest.AddModule("example.com/questions", "v0.1.0", map[string]string{
-			"go.mod":       "module example.com/questions\n\ngo 1.27\n\nrequire example.com/answers v0.1.0\n",
-			"questions.go": "package questions\n\nimport \"example.com/answers\"\n\nconst Text = answers.Text\n",
-		}),
-		linktest.AddModule("example.com/answers", "v0.1.0", map[string]string{
-			"go.mod":     "module example.com/answers\n\ngo 1.27\n\nrequire example.com/questions v0.1.0\n",
-			"answers.go": "package answers\n\nconst Text = \"\"\n",
-		}),
-		linktest.AddModule("example.com/ballads", "v0.1.0", map[string]string{
-			"go.mod": "module example.com/ballads\n\ngo 1.27\n", "ballads.go": "package ballads\n\nconst Text = \"\"\n",
-		}),
-		linktest.AddModule("example.com/ballads", "v0.2.0", map[string]string{
-			"go.mod":           "module example.com/ballads\n\ngo 1.27\n",
-			"ballads.go":       "package ballads\n\nimport \"example.com/unrequired\"\n\nconst Text = unrequired.Text\n",
-			"encore/encore.go": "package encore\n\nconst Text = \"\"\n",
-		}),
-		linktest.AddModule("example.com/concert", "v0.1.0", map[string]string{
-			"go.mod":     "module example.com/concert\n\ngo 1.27\n\nrequire example.com/ballads v0.2.0\n",
-			"concert.go": "package concert\n\nimport \"example.com/ballads\"\n\nconst Text = ballads.Text\n",
-		}),
-		linktest.AddModule("example.com/laterbackend", "v0.2.0", map[string]string{
-			"go.mod": "module example.com/laterbackend\n", "plugin/plugin.go": "package plugin\n",
-		}),
-		linktest.AddModule("example.com/sayings", "v0.1.0", map[string]string{
-			"go.mod": "module example.com/sayings\n\ngo 1.27\n\nrequire example.com/words v0.3.0\n",
-			"sayings.go": "package sayings\n\nimport \"example.com/words\"\n\n" +
-				"func Text(name string) string { return words.Greeting(name) }\n",
-		}),
-		linktest.AddModule("example.com/words", "v0.4.0", map[string]string{
-			"go.mod": "module example.com/words\n", "letters/letters.go": "package letters\n",
-		}),
-		linktest.AddModule("example.com", "v0.1.0", map[string]string{
-			"go.mod":         "module example.com\n",
-			"words/words.go": "package words\n\nfunc Greeting(name string) string { return name }\n",
-		}),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			importPath := cmp.Or(tc.importPath, "strings")
-			greetingExpr := cmp.Or(tc.greetingExpr, "strings.ToUpper(deps.Name)")
-			files := linktest.PluginFiles(tc.id, importPath, greetingExpr, tc.modules...)
-			maps.Copy(files, tc.changedFiles)
-			maps.DeleteFunc(files, func(_, text string) bool { return text == "" })
-			if err := linktest.AddModule("example.com/"+tc.id, "v0.1.0", files); err != nil {
-				t.Fatal(err)
-			}
-			source := compile.PluginSource{StoreFolder: store.Folder, ModulePath: "example.com/" + tc.id, Version: "v0.1.0"}
-			folder := filepath.Join(t.TempDir(), "plugin")
-
-			err := compile.WritePlugin(t.Context(), source, folder)
-
-			if err == nil {
-				t.Fatal("WritePlugin() answered no error")
-			}
-			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
-				t.Errorf("WritePlugin() = %v, want %v", err, tc.wantErr)
-			}
-			for _, wantText := range append(tc.wantTexts, "compile: ") {
-				if !strings.Contains(err.Error(), wantText) {
-					t.Errorf("WritePlugin() = %v, want %q in it", err, wantText)
-				}
-			}
-			if _, err := os.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("the folder of the plugin answers %v, want %v", err, fs.ErrNotExist)
-			}
-		})
-	}
+	})
 }
 
 // welcomeGreetingExpr is a Go expression for the greeting of the built-in plugin of greeter.

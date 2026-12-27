@@ -139,11 +139,48 @@ func TestTheSettingsOfTheMachineChangeNoStore(t *testing.T) {
 	}
 }
 
-func TestAStoreOfAnotherProgramIsRejected(t *testing.T) {
-	tests := map[string]struct {
-		change func(t *testing.T, source *compile.StoreSource)
-		want   []string
-	}{
+// checkErrorMentions reports a failure for each of texts that err does not hold.
+func checkErrorMentions(t *testing.T, err error, texts ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("there is no error, want one with %q", texts)
+	}
+	for _, text := range texts {
+		if !strings.Contains(err.Error(), text) {
+			t.Errorf("the error is %v, want %q in it", err, text)
+		}
+	}
+}
+
+// rejectedStore is the store of greeter 1.4.0 after change changed its source, and what its error holds.
+type rejectedStore struct {
+	change func(t *testing.T, source *compile.StoreSource)
+	want   []string
+}
+
+// checkStoresAreRejected checks that WriteStore rejects each of stores and leaves no folder.
+func checkStoresAreRejected(t *testing.T, stores map[string]rejectedStore) {
+	t.Helper()
+	for name, tc := range stores {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			source := newStoreSource(t)
+			tc.change(t, &source)
+			folder := filepath.Join(t.TempDir(), "store")
+
+			err := compile.WriteStore(t.Context(), source, folder)
+
+			checkErrorMentions(t, err, append(tc.want, "compile: ")...)
+			if _, err := os.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the folder of the store answers %v, want %v", err, fs.ErrNotExist)
+			}
+		})
+	}
+}
+
+func TestAStoreNeedsItsProgramAndItsSource(t *testing.T) {
+	t.Parallel()
+	checkStoresAreRejected(t, map[string]rejectedStore{
 		"no program": {
 			change: func(_ *testing.T, source *compile.StoreSource) { source.ProgramFile += ".missing" },
 			want:   []string{"greeter.missing"},
@@ -158,6 +195,12 @@ func TestAStoreOfAnotherProgramIsRejected(t *testing.T) {
 			},
 			want: []string{"cmd/go.mod"},
 		},
+	})
+}
+
+func TestAProgramALinkCannotRepeatHasNoStore(t *testing.T) {
+	t.Parallel()
+	checkStoresAreRejected(t, map[string]rejectedStore{
 		"a program with debug information": {
 			change: func(t *testing.T, source *compile.StoreSource) {
 				rebuildProgram(t, *source, "-trimpath", "-buildvcs=false")
@@ -181,6 +224,12 @@ func TestAStoreOfAnotherProgramIsRejected(t *testing.T) {
 			},
 			want: []string{"the program needs the loader", "libexample.so.1"},
 		},
+	})
+}
+
+func TestAStoreOfAnotherProgramIsRejected(t *testing.T) {
+	t.Parallel()
+	checkStoresAreRejected(t, map[string]rejectedStore{
 		"a program with an unlisted variable": {
 			change: func(_ *testing.T, source *compile.StoreSource) { source.Variables = source.Variables[:1] },
 			want:   []string{"greeter", "-buildid=", "Variables"},
@@ -201,6 +250,12 @@ func TestAStoreOfAnotherProgramIsRejected(t *testing.T) {
 			change: func(_ *testing.T, source *compile.StoreSource) { source.Version = "v1.4.0" },
 			want:   []string{`"v1.4.0"`},
 		},
+	})
+}
+
+func TestAStoreOfPackagesTheProgramDoesNotHoldIsRejected(t *testing.T) {
+	t.Parallel()
+	checkStoresAreRejected(t, map[string]rejectedStore{
 		"a source with another version of a library": {
 			change: func(t *testing.T, source *compile.StoreSource) {
 				runGo(t, source.ModuleFolder, "get", "example.com/words@v0.3.0")
@@ -220,6 +275,12 @@ func TestAStoreOfAnotherProgramIsRejected(t *testing.T) {
 			},
 			want: []string{"go list", "example.com/nothing"},
 		},
+	})
+}
+
+func TestAStoreWithAWiringThatDoesNotFitIsRejected(t *testing.T) {
+	t.Parallel()
+	checkStoresAreRejected(t, map[string]rejectedStore{
 		"a registry of plugins in a package of its own": {
 			change: func(_ *testing.T, source *compile.StoreSource) {
 				source.Wiring.GoRegistryPath, source.Wiring.GoRegistryPackage = "registry/registry.go", "registry"
@@ -238,29 +299,7 @@ func TestAStoreOfAnotherProgramIsRejected(t *testing.T) {
 			change: func(_ *testing.T, source *compile.StoreSource) { source.Wiring.Reserved = []string{"welcome"} },
 			want:   []string{"welcome", "reserved"},
 		},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			source := newStoreSource(t)
-			tc.change(t, &source)
-			folder := filepath.Join(t.TempDir(), "store")
-
-			err := compile.WriteStore(t.Context(), source, folder)
-
-			if err == nil {
-				t.Fatal("WriteStore() answered no error")
-			}
-			for _, want := range append(tc.want, "compile: ") {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("WriteStore() = %v, want %q in it", err, want)
-				}
-			}
-			if _, err := os.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("the folder of the store answers %v, want %v", err, fs.ErrNotExist)
-			}
-		})
-	}
+	})
 }
 
 // rebuildProgram builds the program of source again with flags.

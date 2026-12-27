@@ -23,13 +23,35 @@ func TestMain(m *testing.M) {
 	os.Exit(linktest.Run(m.Run))
 }
 
-// readStore returns the store of greeter 1.4.0 the tests share.
-func readStore(t *testing.T) *link.Store {
+// storeFolder returns the folder of the store of greeter 1.4.0 the tests share.
+func storeFolder(t *testing.T) string {
 	t.Helper()
 	folder, err := linktest.StoreFolder()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return folder
+}
+
+// pluginFolder returns the folder of version of the plugin called name, compiled against the store the tests share.
+func pluginFolder(t *testing.T, name, version string) string {
+	t.Helper()
+	folder, err := linktest.PluginFolder(name, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return folder
+}
+
+// readStore returns the store the tests share.
+func readStore(t *testing.T) *link.Store {
+	t.Helper()
+	return readStoreIn(t, storeFolder(t))
+}
+
+// readStoreIn returns the store in folder.
+func readStoreIn(t *testing.T, folder string) *link.Store {
+	t.Helper()
 	store, err := link.ReadStore(folder)
 	if err != nil {
 		t.Fatal(err)
@@ -40,10 +62,12 @@ func readStore(t *testing.T) *link.Store {
 // readPlugin returns version of the plugin called name, compiled against the store the tests share.
 func readPlugin(t *testing.T, name, version string) *link.Plugin {
 	t.Helper()
-	folder, err := linktest.PluginFolder(name, version)
-	if err != nil {
-		t.Fatal(err)
-	}
+	return readPluginIn(t, pluginFolder(t, name, version))
+}
+
+// readPluginIn returns the compiled plugin in folder.
+func readPluginIn(t *testing.T, folder string) *link.Plugin {
+	t.Helper()
 	plugin, err := link.ReadPlugin(folder)
 	if err != nil {
 		t.Fatal(err)
@@ -66,66 +90,65 @@ func changedPlugin(
 	t *testing.T, name, version string, change func(files map[string]string, list *filelist.Plugin),
 ) *link.Plugin {
 	t.Helper()
-	folder, err := linktest.PluginFolder(name, version)
+	return readPluginIn(t, copyPlugin(t, name, version, change))
+}
+
+// copyPlugin copies the plugin readPlugin returns, after change changed its files and its list, and returns the folder.
+func copyPlugin(
+	t *testing.T, name, version string, change func(files map[string]string, list *filelist.Plugin),
+) string {
+	t.Helper()
+	list, err := filelist.ReadPlugin(pluginFolder(t, name, version))
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, err := filelist.ReadPlugin(folder)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writer, copyFolder := copyListedFiles(t, list.List, func(files map[string]string) { change(files, list) })
-	if err := writer.FinishPlugin(*list); err != nil {
-		t.Fatal(err)
-	}
-	plugin, err := link.ReadPlugin(copyFolder)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return plugin
+	files := listedFiles(list.List)
+	change(files, list)
+	return copyFiles(t, files, func(writer *filelist.Writer) error { return writer.FinishPlugin(*list) })
 }
 
 // changedStore returns a copy of the store the tests share after change changed its files and its list.
 func changedStore(t *testing.T, change func(files map[string]string, list *filelist.Store)) *link.Store {
 	t.Helper()
-	folder, err := linktest.StoreFolder()
-	if err != nil {
-		t.Fatal(err)
-	}
-	list, err := filelist.ReadStore(folder)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writer, copyFolder := copyListedFiles(t, list.List, func(files map[string]string) { change(files, list) })
-	if err := writer.FinishStore(*list); err != nil {
-		t.Fatal(err)
-	}
-	store, err := link.ReadStore(copyFolder)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return store
+	return readStoreIn(t, copyStore(t, change))
 }
 
-// copyListedFiles copies the files of list, from where change says, into a new folder and returns its writer.
-func copyListedFiles(
-	t *testing.T, list filelist.List, change func(files map[string]string),
-) (writer *filelist.Writer, copyFolder string) {
+// copyStore copies the store the tests share, after change changed its files and its list, and returns the folder.
+func copyStore(t *testing.T, change func(files map[string]string, list *filelist.Store)) string {
 	t.Helper()
+	list, err := filelist.ReadStore(storeFolder(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := listedFiles(list.List)
+	change(files, list)
+	return copyFiles(t, files, func(writer *filelist.Writer) error { return writer.FinishStore(*list) })
+}
+
+// listedFiles returns where the files of list are, by slash path.
+func listedFiles(list filelist.List) map[string]string {
 	files := map[string]string{}
 	for path := range list.FileChecksums {
 		files[path] = filepath.Join(list.Folder, filepath.FromSlash(path))
 	}
-	change(files)
-	copyFolder = filepath.Join(t.TempDir(), "copy")
-	writer, err := filelist.NewWriter(copyFolder)
+	return files
+}
+
+// copyFiles copies files, by slash path, into a new folder, which finish completes, and returns the folder.
+func copyFiles(t *testing.T, files map[string]string, finish func(writer *filelist.Writer) error) string {
+	t.Helper()
+	folder := filepath.Join(t.TempDir(), "copy")
+	writer, err := filelist.NewWriter(folder)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range slices.Sorted(maps.Keys(files)) {
 		writer.Copy(path, files[path], 0o755)
 	}
-	return writer, copyFolder
+	if err := finish(writer); err != nil {
+		t.Fatal(err)
+	}
+	return folder
 }
 
 // newTextFile writes text into a new file and returns the file.
@@ -138,12 +161,28 @@ func newTextFile(t *testing.T, text string) string {
 	return file
 }
 
+// checkErrorMentions reports a failure for each of texts that err does not hold.
+func checkErrorMentions(t *testing.T, err error, texts ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("there is no error, want one with %q", texts)
+	}
+	for _, text := range texts {
+		if !strings.Contains(err.Error(), text) {
+			t.Errorf("the error is %v, want %q in it", err, text)
+		}
+	}
+}
+
 func TestAStoreAndAPluginHaveTheirVersionAndChecksum(t *testing.T) {
 	t.Parallel()
 	store, plugin := readStore(t), readPlugin(t, "hello", "v0.1.0")
 
-	if store.Version != "1.4.0" || store.Commit != "0123abcd" || !strings.HasPrefix(store.Platform, "linux/") {
-		t.Errorf("the store is %s %s for %s, want 1.4.0 0123abcd for linux", store.Version, store.Commit, store.Platform)
+	if store.Version != "1.4.0" || store.Commit != "0123abcd" {
+		t.Errorf("the store is %s %s, want 1.4.0 0123abcd", store.Version, store.Commit)
+	}
+	if !strings.HasPrefix(store.Platform, "linux/") {
+		t.Errorf("the store is for %s, want linux", store.Platform)
 	}
 	if plugin.ID != "hello" || plugin.Version != "0.1.0" {
 		t.Errorf("the plugin is %s %s, want hello 0.1.0", plugin.ID, plugin.Version)
@@ -160,12 +199,8 @@ func TestReadStoreAndReadPluginNameTheFolderTheyReject(t *testing.T) {
 	if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), emptyFolder) {
 		t.Errorf("ReadStore() = %v, want %v with %s named", err, fs.ErrNotExist, emptyFolder)
 	}
-	folder, err := linktest.PluginFolder("hello", "v0.1.0")
-	if err != nil {
-		t.Fatal(err)
-	}
 	damagedFolder := filepath.Join(t.TempDir(), "hello")
-	if err := os.CopyFS(damagedFolder, os.DirFS(folder)); err != nil {
+	if err := os.CopyFS(damagedFolder, os.DirFS(pluginFolder(t, "hello", "v0.1.0"))); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(damagedFolder, "plugin.json"), []byte("{}"), 0o644); err != nil {
@@ -252,13 +287,9 @@ func TestInputsThatDoNotFitTogetherAreRejected(t *testing.T) {
 			_, err := link.NewInputs(store, tc.plugins...)
 
 			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("NewInputs() = %v, want %v", err, tc.wantErr)
+				t.Errorf("NewInputs() = %v, want %v", err, tc.wantErr)
 			}
-			for _, wantText := range tc.wantTexts {
-				if !strings.Contains(err.Error(), wantText) {
-					t.Errorf("NewInputs() = %v, want %q in it", err, wantText)
-				}
-			}
+			checkErrorMentions(t, err, tc.wantTexts...)
 		})
 	}
 }

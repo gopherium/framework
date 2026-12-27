@@ -118,17 +118,21 @@ func (w *world) checkErrorMentions(list string) error {
 		return errors.New("it was not rejected")
 	}
 	for _, mention := range mentionPattern.FindAllString(list, -1) {
-		texts, isKnown := w.errorTexts[mention]
-		if !isKnown {
-			texts = []string{strings.Trim(mention, `"`)}
-		}
-		for _, text := range texts {
+		for _, text := range w.textsOfMention(mention) {
 			if !strings.Contains(w.err.Error(), text) {
 				return fmt.Errorf("the error does not hold %q: %w", text, w.err)
 			}
 		}
 	}
 	return nil
+}
+
+// textsOfMention returns what an error holds when it mentions a thing, which is mention itself for any other thing.
+func (w *world) textsOfMention(mention string) []string {
+	if texts, isKnown := w.errorTexts[mention]; isKnown {
+		return texts
+	}
+	return []string{strings.Trim(mention, `"`)}
 }
 
 // checkDamageError checks that the last step was rejected as damaged, with file named.

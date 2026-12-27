@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -113,25 +114,22 @@ func TestTheOrderOfTheVariablesChangesNothing(t *testing.T) {
 }
 
 func TestRelativePathsGiveTheSameProgram(t *testing.T) {
-	storeFolder, err := linktest.StoreFolder()
+	folder := t.TempDir()
+	relativeStoreFolder, err := filepath.Rel(folder, storeFolder(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	folder, want := t.TempDir(), checksumOfFile(t, linktest.ProgramFile())
-	relativeStoreFolder, err := filepath.Rel(folder, storeFolder)
-	if err != nil {
-		t.Fatal(err)
-	}
+	want := checksumOfFile(t, linktest.ProgramFile())
 	t.Chdir(folder)
-	store, err := link.ReadStore(relativeStoreFolder)
-	if err != nil {
-		t.Fatal(err)
-	}
+	inputs := newInputs(t, readStoreIn(t, relativeStoreFolder))
 
-	record, err := link.WriteProgram(t.Context(), newInputs(t, store), "greeter", releaseOptions)
+	record, err := link.WriteProgram(t.Context(), inputs, "greeter", releaseOptions)
 
-	if err != nil || record.ProgramChecksum != want || checksumOfFile(t, "greeter") != want {
+	if err != nil || record.ProgramChecksum != want {
 		t.Errorf("WriteProgram() = %+v, %v, want the released program %s", record, err, want)
+	}
+	if got := checksumOfFile(t, "greeter"); got != want {
+		t.Errorf("the program in the working folder has the checksum %s, want %s", got, want)
 	}
 }
 
@@ -232,10 +230,13 @@ func TestEachProgramOfAFolderHasItsOwnRecord(t *testing.T) {
 	inputsByName := map[string]*link.Inputs{
 		"greeter": newInputs(t, store), "greeter-hello": newInputs(t, store, readPlugin(t, "hello", "v0.1.0")),
 	}
+	var err error
 	for name, inputs := range inputsByName {
-		if _, err := link.WriteProgram(t.Context(), inputs, filepath.Join(folder, name), releaseOptions); err != nil {
-			t.Fatal(err)
-		}
+		_, linkErr := link.WriteProgram(t.Context(), inputs, filepath.Join(folder, name), releaseOptions)
+		err = errors.Join(err, linkErr)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	for name, inputs := range inputsByName {
@@ -267,17 +268,23 @@ func TestReadRecordNamesARecordItCannotRead(t *testing.T) {
 	}
 }
 
-func TestALinkThatFailsLeavesNothing(t *testing.T) {
+// checkLinkFails checks that a link of inputs with opts leaves no file and fails with an error that has each of texts.
+func checkLinkFails(t *testing.T, inputs *link.Inputs, opts link.Options, texts []string) {
+	t.Helper()
+	folder := t.TempDir()
+
+	_, err := link.WriteProgram(t.Context(), inputs, filepath.Join(folder, "greeter"), opts)
+
+	checkErrorMentions(t, err, append(texts, "link: ")...)
+	checkFolderIsEmpty(t, folder)
+}
+
+func TestALinkWithOptionsThatDoNotFitLeavesNothing(t *testing.T) {
 	t.Parallel()
-	store := readStore(t)
-	const wiringPath = "source/cmd/greeter/plugins_gen.go"
-	buildName, commit := linktest.Variables[0], linktest.Variables[1]
+	inputs, buildName, commit := newInputs(t, readStore(t)), linktest.Variables[0], linktest.Variables[1]
 	tests := map[string]struct {
-		store *link.Store
-		// changePlugin changes a copy of poems, the one plugin of the program, which has no plugin when it is nil.
-		changePlugin func(files map[string]string, list *filelist.Plugin)
-		opts         link.Options
-		wantTexts    []string
+		opts      link.Options
+		wantTexts []string
 	}{
 		"no processor": {
 			opts: link.Options{Variables: linktest.Variables}, wantTexts: []string{"MaxProcs"},
@@ -294,36 +301,65 @@ func TestALinkThatFailsLeavesNothing(t *testing.T) {
 			opts:      link.Options{MaxProcs: 1, Variables: []link.Variable{buildName, commit, {Name: "main.author"}}},
 			wantTexts: []string{"main.author"},
 		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checkLinkFails(t, inputs, tc.opts, tc.wantTexts)
+		})
+	}
+}
+
+func TestALinkWithAStoreThatDoesNotFitLeavesNothing(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		change    func(files map[string]string, list *filelist.Store)
+		wantTexts []string
+	}{
 		"a store for another platform": {
-			store: changedStore(t, func(_ map[string]string, list *filelist.Store) {
-				for i, setting := range list.BuildInfo.Settings {
-					if setting.Key == "GOARCH" {
-						list.BuildInfo.Settings[i].Value = "sparc64"
-					}
-				}
-			}),
+			change: func(_ map[string]string, list *filelist.Store) {
+				isArchitecture := func(s debug.BuildSetting) bool { return s.Key == "GOARCH" }
+				settings := list.BuildInfo.Settings
+				settings[slices.IndexFunc(settings, isArchitecture)].Value = "sparc64"
+			},
 			wantTexts: []string{"linux/sparc64"},
 		},
 		"a store another generator wrote": {
-			store: changedStore(t, func(files map[string]string, _ *filelist.Store) {
-				files[wiringPath] = newTextFile(t, "package main\n")
-			}),
+			change: func(files map[string]string, _ *filelist.Store) {
+				files["source/cmd/greeter/plugins_gen.go"] = newTextFile(t, "package main\n")
+			},
 			wantTexts: []string{"cmd/greeter/plugins_gen.go", "1.4.0"},
 		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checkLinkFails(t, newInputs(t, changedStore(t, tc.change)), releaseOptions, tc.wantTexts)
+		})
+	}
+}
+
+func TestALinkWithAPluginThatDoesNotFitLeavesNothing(t *testing.T) {
+	t.Parallel()
+	store := readStore(t)
+	tests := map[string]struct {
+		change    func(files map[string]string, list *filelist.Plugin)
+		wantTexts []string
+	}{
 		"a plugin under a reserved id": {
-			changePlugin: func(files map[string]string, _ *filelist.Plugin) {
+			change: func(files map[string]string, _ *filelist.Plugin) {
 				files["plugin.json"] = newTextFile(t, linktest.PluginManifest("account", "0.3.0", "example.com/poems"))
 			},
 			wantTexts: []string{"account", "reserved"},
 		},
 		"a plugin whose code registers nothing": {
-			changePlugin: func(files map[string]string, _ *filelist.Plugin) {
+			change: func(files map[string]string, _ *filelist.Plugin) {
 				files["plugin.json"] = newTextFile(t, linktest.PluginManifest("poems", "0.3.0", "example.com/verses"))
 			},
 			wantTexts: []string{"compile", "plugins_gen.go", "undefined: poems.Register"},
 		},
 		"a plugin that lacks a package": {
-			changePlugin: func(files map[string]string, _ *filelist.Plugin) {
+			change: func(files map[string]string, _ *filelist.Plugin) {
 				delete(files, "packages/example.com/verses.a")
 			},
 			wantTexts: []string{"the link tool of Go failed", "example.com/verses"},
@@ -332,27 +368,8 @@ func TestALinkThatFailsLeavesNothing(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			var plugins []*link.Plugin
-			if tc.changePlugin != nil {
-				plugins = append(plugins, changedPlugin(t, "poems", "v0.3.0", tc.changePlugin))
-			}
-			inputs := newInputs(t, cmp.Or(tc.store, store), plugins...)
-			opts, folder := tc.opts, t.TempDir()
-			if opts.Variables == nil {
-				opts = releaseOptions
-			}
-
-			_, err := link.WriteProgram(t.Context(), inputs, filepath.Join(folder, "greeter"), opts)
-
-			if err == nil {
-				t.Fatal("WriteProgram() answered no error")
-			}
-			for _, wantText := range append(tc.wantTexts, "link: ") {
-				if !strings.Contains(err.Error(), wantText) {
-					t.Errorf("WriteProgram() = %v, want %q in it", err, wantText)
-				}
-			}
-			checkFolderIsEmpty(t, folder)
+			inputs := newInputs(t, store, changedPlugin(t, "poems", "v0.3.0", tc.change))
+			checkLinkFails(t, inputs, releaseOptions, tc.wantTexts)
 		})
 	}
 }
