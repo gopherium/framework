@@ -3,6 +3,7 @@
 package filelist_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -319,12 +320,12 @@ func TestReadPluginNamesADamagedFile(t *testing.T) {
 
 func TestCheckFilesNamesAFileThatChangedSinceItsListWasRead(t *testing.T) {
 	store := readStore(t, writeStore(t, storeFiles))
-	if err := store.CheckFiles(); err != nil {
+	if err := store.CheckFiles(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	replaceInFile(t, filepath.Join(store.Folder, "tools", "link"), "the", "another")
 
-	checkDamageError(t, store.CheckFiles(), "tools/link")
+	checkDamageError(t, store.CheckFiles(t.Context()), "tools/link")
 }
 
 func TestCheckFilesNamesAListThatChangedSinceItWasRead(t *testing.T) {
@@ -332,12 +333,24 @@ func TestCheckFilesNamesAListThatChangedSinceItWasRead(t *testing.T) {
 	listFile := filepath.Join(store.Folder, "store.json")
 	replaceInFile(t, listFile, "{", "{ ")
 
-	checkDamageError(t, store.CheckFiles(), "store.json")
+	checkDamageError(t, store.CheckFiles(t.Context()), "store.json")
 
 	if err := os.Remove(listFile); err != nil {
 		t.Fatal(err)
 	}
-	checkDamageError(t, store.CheckFiles(), "store.json")
+	checkDamageError(t, store.CheckFiles(t.Context()), "store.json")
+}
+
+func TestAStoppedCheckAnswersTheReasonOfTheStop(t *testing.T) {
+	store, errStop := readStore(t, writeStore(t, storeFiles)), errors.New("the administrator stopped it")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(errStop)
+
+	err := store.CheckFiles(ctx)
+
+	if !errors.Is(err, errStop) || errors.Is(err, filelist.ErrFileDamaged) {
+		t.Errorf("CheckFiles() = %v, want %v alone", err, errStop)
+	}
 }
 
 func TestCheckFilesNamesAFolderThatIsGone(t *testing.T) {
@@ -346,7 +359,7 @@ func TestCheckFilesNamesAFolderThatIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := store.CheckFiles()
+	err := store.CheckFiles(t.Context())
 
 	checkDamageError(t, err, store.Folder)
 	if !errors.Is(err, fs.ErrNotExist) {

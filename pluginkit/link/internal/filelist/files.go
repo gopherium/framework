@@ -4,6 +4,7 @@ package filelist
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -72,7 +73,7 @@ func (l *List) read(folder, name string, list any, requiredFiles ...string) erro
 	if err := l.findArchives(); err != nil {
 		return err
 	}
-	return l.CheckFiles()
+	return l.CheckFiles(context.Background())
 }
 
 // readRegularFile returns the content of the file called name in folder, or rejects a link, a folder or a pipe.
@@ -123,14 +124,14 @@ func (l *List) findArchives() error {
 }
 
 // CheckFiles rejects the first file by path, or else the list, that the folder lacks or holds with another content.
-func (l *List) CheckFiles() error {
+func (l *List) CheckFiles(ctx context.Context) error {
 	root, err := os.OpenRoot(l.Folder)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrFileDamaged, err)
 	}
 	defer func() { _ = root.Close() }()
 	for _, path := range slices.Sorted(maps.Keys(l.FileChecksums)) {
-		if err := checkFile(root, path, l.FileChecksums[path]); err != nil {
+		if err := cmp.Or(context.Cause(ctx), checkFile(root, path, l.FileChecksums[path])); err != nil {
 			return err
 		}
 	}

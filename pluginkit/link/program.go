@@ -113,5 +113,5 @@ func (i *Inputs) linkProgram(ctx context.Context, workFolder, programFile string
 	if err := tools.Link(ctx, source, programFile); err != nil {
 		return err
 	}
-	return i.checkFiles()
+	return i.checkFiles(ctx)
 }
