@@ -3,6 +3,7 @@
 package link
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"maps"
@@ -29,13 +30,8 @@ func NewInputs(store *Store, plugins ...*Plugin) (*Inputs, error) {
 	inputs := &Inputs{store: store, plugins: slices.Clone(plugins)}
 	slices.SortFunc(inputs.plugins, func(a, b *Plugin) int { return strings.Compare(a.ID, b.ID) })
 	for i, plugin := range inputs.plugins {
-		if err := store.checkPlugin(plugin); err != nil {
+		if err := cmp.Or(store.checkPlugin(plugin), checkPluginPairs(inputs.plugins[:i], plugin)); err != nil {
 			return nil, err
-		}
-		for _, otherPlugin := range inputs.plugins[:i] {
-			if err := checkPluginPair(otherPlugin, plugin); err != nil {
-				return nil, err
-			}
 		}
 	}
 	return inputs, nil
@@ -59,12 +55,22 @@ func (s *Store) checkPlugin(plugin *Plugin) error {
 			ErrPluginForOtherStore, plugin.ID, plugin.Version, plugin.list.ProgramVersion, plugin.list.StoreChecksum,
 			s.Version, s.Checksum)
 	}
+	return cmp.Or(s.checkPluginID(plugin.ID), s.checkPluginPackages(plugin))
+}
+
+// checkPluginID rejects the id of a built-in plugin.
+func (s *Store) checkPluginID(id string) error {
 	for _, root := range s.list.Wiring.Roots {
-		if s.list.FileChecksums[filelist.SourceFolder+path.Join(root, plugin.ID, filelist.ManifestFile)] != "" {
+		if s.list.FileChecksums[filelist.SourceFolder+path.Join(root, id, filelist.ManifestFile)] != "" {
 			return fmt.Errorf("%w: the program has a built-in plugin %s, so no other plugin can take that id",
-				ErrPluginConflict, plugin.ID)
+				ErrPluginConflict, id)
 		}
 	}
+	return nil
+}
+
+// checkPluginPackages rejects a plugin with a package of the store.
+func (s *Store) checkPluginPackages(plugin *Plugin) error {
 	for _, importPath := range slices.Sorted(maps.Keys(plugin.list.Archives)) {
 		if s.list.Archives[importPath] != "" {
 			return fmt.Errorf("%w: %s brings %s, which the store holds", ErrPluginConflict, plugin.ID, importPath)
@@ -73,11 +79,21 @@ func (s *Store) checkPlugin(plugin *Plugin) error {
 	return nil
 }
 
-// checkPluginPair rejects two plugins with one id, one module at two versions or one package in two copies.
-func checkPluginPair(plugin, otherPlugin *Plugin) error {
-	if plugin.ID == otherPlugin.ID {
-		return fmt.Errorf("%w: the plugin %s is there twice", ErrPluginConflict, plugin.ID)
+// checkPluginPairs rejects a plugin with the id of one of plugins, or that differs in a module or package both hold.
+func checkPluginPairs(plugins []*Plugin, otherPlugin *Plugin) error {
+	for _, plugin := range plugins {
+		if plugin.ID == otherPlugin.ID {
+			return fmt.Errorf("%w: the plugin %s is there twice", ErrPluginConflict, plugin.ID)
+		}
+		if err := cmp.Or(checkModuleVersions(plugin, otherPlugin), checkPackageCopies(plugin, otherPlugin)); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// checkModuleVersions rejects two plugins with one module at two versions.
+func checkModuleVersions(plugin, otherPlugin *Plugin) error {
 	otherModules := otherPlugin.list.Modules
 	for _, module := range plugin.list.Modules {
 		i := slices.IndexFunc(otherModules, func(m filelist.Module) bool { return m.Path == module.Path })
@@ -86,6 +102,11 @@ func checkPluginPair(plugin, otherPlugin *Plugin) error {
 				plugin.ID, module.Path, module.Version, otherPlugin.ID, otherModules[i].Version)
 		}
 	}
+	return nil
+}
+
+// checkPackageCopies rejects two plugins with one package in two copies.
+func checkPackageCopies(plugin, otherPlugin *Plugin) error {
 	for _, importPath := range slices.Sorted(maps.Keys(plugin.list.Archives)) {
 		archivePath := filelist.ArchivePath(importPath)
 		otherChecksum := otherPlugin.list.FileChecksums[archivePath]

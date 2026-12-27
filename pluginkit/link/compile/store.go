@@ -7,13 +7,10 @@ import (
 	"cmp"
 	"context"
 	"debug/buildinfo"
-	"debug/elf"
 	"fmt"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -48,7 +45,7 @@ func WriteStore(ctx context.Context, source StoreSource, folder string) error {
 		if err := program.writeFiles(source, folder); err != nil {
 			return err
 		}
-		_, checksum, err := linkTrialProgram(ctx, workFolder, source.Variables, folder)
+		_, checksum, err := trialProgram{storeFolder: folder, variables: source.Variables}.write(ctx, workFolder)
 		if err := cmp.Or(err, checkSameProgram(source.ProgramFile, checksum)); err != nil {
 			_ = os.RemoveAll(folder)
 			return err
@@ -77,40 +74,6 @@ func newWorkFolder() (string, error) {
 		return "", err
 	}
 	return os.MkdirTemp(temporaryFolder, "compile-")
-}
-
-// linkTrialProgram links the store and the plugins in the folders into a program in workFolder.
-func linkTrialProgram(
-	ctx context.Context, workFolder string, variables []link.Variable, storeFolder string, pluginFolders ...string,
-) (programFile, checksum string, err error) {
-	store, err := link.ReadStore(storeFolder)
-	var plugins []*link.Plugin
-	for _, folder := range pluginFolders {
-		plugin, pluginErr := link.ReadPlugin(folder)
-		plugins, err = append(plugins, plugin), cmp.Or(err, pluginErr)
-	}
-	if err != nil {
-		return "", "", err
-	}
-	inputs, err := link.NewInputs(store, plugins...)
-	if err != nil {
-		return "", "", err
-	}
-	programFile = filepath.Join(workFolder, "program")
-	opts := link.Options{MaxProcs: runtime.GOMAXPROCS(0), Variables: variables}
-	record, err := link.WriteProgram(ctx, inputs, programFile, opts)
-	return programFile, record.ProgramChecksum, err
-}
-
-// checkSameProgram rejects a store when the program linked from it, by its checksum, is not the one in programFile.
-func checkSameProgram(programFile, linkedChecksum string) error {
-	checksum, err := filelist.Checksum(programFile)
-	if err == nil && checksum != linkedChecksum {
-		return fmt.Errorf("the store gives another program than %s: the release has to give the linker -s -w -buildid=, "+
-			"Variables has to hold each variable it set and its value, in the order of its flags, "+
-			"and ModuleFolder has to be its source", programFile)
-	}
-	return err
 }
 
 // releasedProgram is what a released program and the go command say about it.
@@ -183,52 +146,6 @@ func (p releasedProgram) writeFiles(source StoreSource, folder string) error {
 	return writer.FinishStore(store)
 }
 
-// requiredSettings are the build settings a link repeats, so every program a store is made from has them.
-var requiredSettings = map[string]string{
-	"-buildmode": "exe", "-compiler": "gc", "-gcflags": "all=-dwarf=false", "-trimpath": "true",
-	"CGO_ENABLED": "0", "GOARCH": runtime.GOARCH, "GOOS": "linux",
-}
-
-// allowedKeys are the keys of the build settings a program may have with any value.
-var allowedKeys = []string{
-	"-tags", "DefaultGODEBUG", "GO" + strings.ToUpper(runtime.GOARCH), "vcs", "vcs.revision", "vcs.time", "vcs.modified",
-}
-
-// checkSettings rejects a program with a build setting a link does not repeat.
-func checkSettings(settings []debug.BuildSetting) error {
-	values := map[string]string{}
-	for _, setting := range settings {
-		values[setting.Key] = setting.Value
-	}
-	for _, key := range slices.Sorted(maps.Keys(requiredSettings)) {
-		if values[key] != requiredSettings[key] {
-			return fmt.Errorf("the program was built with %s=%s, and a store made on this machine needs %s=%s",
-				key, values[key], key, requiredSettings[key])
-		}
-	}
-	for _, setting := range settings {
-		if requiredSettings[setting.Key] == "" && !slices.Contains(allowedKeys, setting.Key) {
-			return fmt.Errorf("the program was built with %s=%s, which a store cannot repeat", setting.Key, setting.Value)
-		}
-	}
-	return nil
-}
-
-// checkStaticallyLinked rejects a program that starts only on a machine with a loader and the libraries it names.
-func checkStaticallyLinked(programFile string) error {
-	program, err := elf.Open(programFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = program.Close() }()
-	isLoaderPath := func(p *elf.Prog) bool { return p.Type == elf.PT_INTERP }
-	libraries, err := program.ImportedLibraries()
-	if err == nil && slices.ContainsFunc(program.Progs, isLoaderPath) {
-		return fmt.Errorf("the program needs the loader and the libraries %q of the machine it runs on", libraries)
-	}
-	return err
-}
-
 // checkModules rejects a package of a module the program does not hold at the same version.
 func checkModules(packages []listedPackage, dependencies []*debug.Module) error {
 	versions := map[string]string{}
@@ -257,15 +174,22 @@ func wiringWithoutFrontend(wiring wire.Config) wire.Config {
 // sourceFiles returns the slash paths of the main package's files and of each plugin's manifest, which a link reads.
 func sourceFiles(source StoreSource, mainPackage listedPackage) ([]string, error) {
 	mainFolder := strings.TrimPrefix(mainPackage.ImportPath, mainPackage.Module.Path)
-	var files []string
+	var mainFiles []string
 	for _, name := range slices.Concat(mainPackage.GoFiles, mainPackage.EmbedFiles) {
-		files = append(files, strings.TrimPrefix(path.Join(mainFolder, name), "/"))
+		mainFiles = append(mainFiles, strings.TrimPrefix(path.Join(mainFolder, name), "/"))
 	}
 	for _, file := range filelist.GeneratedFiles(source.Wiring) {
-		if !slices.Contains(files, file) {
+		if !slices.Contains(mainFiles, file) {
 			return nil, fmt.Errorf("the generated file %s is not in the main package, the only one a link compiles again", file)
 		}
 	}
+	files, err := manifestFiles(source)
+	return append(mainFiles, files...), err
+}
+
+// manifestFiles returns the slash path of the manifest of each built-in plugin.
+func manifestFiles(source StoreSource) ([]string, error) {
+	var files []string
 	for _, root := range source.Wiring.Roots {
 		manifests, err := wire.Load(source.ModuleFolder, []string{root}, source.Wiring.Reserved)
 		if err != nil {

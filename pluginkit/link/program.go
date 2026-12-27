@@ -48,7 +48,7 @@ func WriteProgram(ctx context.Context, inputs *Inputs, programFile string, opts 
 	}
 	opts.Variables = variables
 	record := newRecord(inputs, variables)
-	err = linkProgram(ctx, inputs, workFolder, programFile, opts)
+	err = inputs.linkProgram(ctx, workFolder, programFile, opts)
 	if err == nil {
 		record.ProgramChecksum, err = filelist.Checksum(programFile)
 		err = cmp.Or(err, record.write(programFile))
@@ -89,13 +89,13 @@ func checkOptions(store *Store, opts Options) error {
 	return nil
 }
 
-// linkProgram compiles the main package with the plugins of inputs in workFolder and links it into programFile.
-func linkProgram(ctx context.Context, inputs *Inputs, workFolder, programFile string, opts Options) error {
-	mainPackage, err := writeMainPackage(inputs, workFolder)
+// linkProgram compiles the main package with the plugins in workFolder and links it into programFile.
+func (i *Inputs) linkProgram(ctx context.Context, workFolder, programFile string, opts Options) error {
+	mainPackage, err := writeMainPackage(i, workFolder)
 	if err != nil {
 		return err
 	}
-	list, archives, mainArchive := inputs.store.list, inputs.archives(), filepath.Join(workFolder, "main.a")
+	list, archives, mainArchive := i.store.list, i.archives(), filepath.Join(workFolder, "main.a")
 	tools := gotool.Tools{
 		Folder: filepath.Join(list.Folder, filelist.ToolsFolder), WorkFolder: workFolder,
 		Settings: list.BuildInfo.Settings, MaxProcs: opts.MaxProcs,
@@ -103,7 +103,7 @@ func linkProgram(ctx context.Context, inputs *Inputs, workFolder, programFile st
 	if err := tools.Compile(ctx, mainPackage, archives, mainArchive); err != nil {
 		return err
 	}
-	source := gotool.ProgramSource{MainArchive: mainArchive, Archives: archives, BuildInfo: inputs.buildInfo()}
+	source := gotool.ProgramSource{MainArchive: mainArchive, Archives: archives, BuildInfo: i.buildInfo()}
 	for _, variable := range opts.Variables {
 		source.Variables = append(source.Variables, variable.Name+"="+variable.Value)
 	}

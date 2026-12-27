@@ -106,11 +106,11 @@ func (c pluginCompiler) compilePackages(ctx context.Context, writer *filelist.Wr
 
 // checkLink rejects the compiled plugin in folder when it does not link or makes the program need a system library.
 func (c pluginCompiler) checkLink(ctx context.Context, folder string) error {
-	var variables []link.Variable
+	program := trialProgram{storeFolder: c.store.Folder, pluginFolders: []string{folder}}
 	for _, name := range c.store.VariableNames {
-		variables = append(variables, link.Variable{Name: name})
+		program.variables = append(program.variables, link.Variable{Name: name})
 	}
-	programFile, _, err := linkTrialProgram(ctx, c.command.folder, variables, c.store.Folder, folder)
+	programFile, _, err := program.write(ctx, c.command.folder)
 	if err != nil {
 		return err
 	}

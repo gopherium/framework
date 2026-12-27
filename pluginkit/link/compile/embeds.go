@@ -24,10 +24,11 @@ func filesByPattern(patterns, files []string) map[string][]string {
 // isMatchedBy reports whether an embed pattern matches file or a folder above it with no hidden name in between.
 func isMatchedBy(file, pattern string) bool {
 	glob, includesHiddenFiles := strings.CutPrefix(pattern, "all:")
+	isPassedOver := func(name string) bool { return isHidden(name) && !includesHiddenFiles }
 	names := strings.Split(file, "/")
 	for i := range names {
 		isMatch, _ := path.Match(glob, strings.Join(names[:i+1], "/"))
-		if isMatch && (includesHiddenFiles || !slices.ContainsFunc(names[i+1:], isHidden)) {
+		if isMatch && !slices.ContainsFunc(names[i+1:], isPassedOver) {
 			return true
 		}
 	}
