@@ -458,6 +458,7 @@ func TestALinkWhoseFilesChangeWhileItRunsLeavesNothing(t *testing.T) {
 	t.Parallel()
 	for name, changedPath := range map[string]string{
 		"a file of the store": "packages/fmt.a", "a file of a plugin": "packages/example.com/hello.a",
+		"the list of the store": "store.json", "the list of a plugin": "compiled-plugin.json",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

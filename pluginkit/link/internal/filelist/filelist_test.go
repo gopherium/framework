@@ -327,6 +327,19 @@ func TestCheckFilesNamesAFileThatChangedSinceItsListWasRead(t *testing.T) {
 	checkDamageError(t, store.CheckFiles(), "tools/link")
 }
 
+func TestCheckFilesNamesAListThatChangedSinceItWasRead(t *testing.T) {
+	store := readStore(t, writeStore(t, storeFiles))
+	listFile := filepath.Join(store.Folder, "store.json")
+	replaceInFile(t, listFile, "{", "{ ")
+
+	checkDamageError(t, store.CheckFiles(), "store.json")
+
+	if err := os.Remove(listFile); err != nil {
+		t.Fatal(err)
+	}
+	checkDamageError(t, store.CheckFiles(), "store.json")
+}
+
 func TestCheckFilesNamesAFolderThatIsGone(t *testing.T) {
 	store := readStore(t, writeStore(t, storeFiles))
 	if err := os.RemoveAll(store.Folder); err != nil {

@@ -42,7 +42,8 @@ type List struct {
 	FileChecksums map[string]string `json:"files"`
 
 	Folder string `json:"-"`
-	// Checksum is the SHA-256 of the list itself in hex.
+	// Name and Checksum are the name of the list's own file in the folder and its SHA-256 in hex.
+	Name     string `json:"-"`
 	Checksum string `json:"-"`
 	// Archives are the files of the packages by import path.
 	Archives map[string]string `json:"-"`
@@ -67,7 +68,7 @@ func (l *List) read(folder, name string, list any, requiredFiles ...string) erro
 		}
 	}
 	sum := sha256.Sum256(data)
-	l.Folder, l.Checksum = folder, hex.EncodeToString(sum[:])
+	l.Folder, l.Name, l.Checksum = folder, name, hex.EncodeToString(sum[:])
 	if err := l.findArchives(); err != nil {
 		return err
 	}
@@ -121,7 +122,7 @@ func (l *List) findArchives() error {
 	return nil
 }
 
-// CheckFiles rejects the first file by path that the folder lacks or holds with another content.
+// CheckFiles rejects the first file by path, or else the list, that the folder lacks or holds with another content.
 func (l *List) CheckFiles() error {
 	root, err := os.OpenRoot(l.Folder)
 	if err != nil {
@@ -130,25 +131,33 @@ func (l *List) CheckFiles() error {
 	defer func() { _ = root.Close() }()
 	for _, path := range slices.Sorted(maps.Keys(l.FileChecksums)) {
 		if err := checkFile(root, path, l.FileChecksums[path]); err != nil {
-			return fmt.Errorf("%w: %s: %w", ErrFileDamaged, path, err)
+			return err
 		}
+	}
+	return checkFile(root, l.Name, l.Checksum)
+}
+
+// checkFile rejects the file at the slash path path in root unless it is a regular one with expectedChecksum.
+func checkFile(root *os.Root, path, expectedChecksum string) error {
+	fileChecksum, err := regularFileChecksum(root, path)
+	if err == nil && fileChecksum != expectedChecksum {
+		err = errors.New("its checksum is not the expected one")
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrFileDamaged, path, err)
 	}
 	return nil
 }
 
-// checkFile rejects the file at the slash path path in root unless it is a regular one with the listed checksum.
-func checkFile(root *os.Root, path, listedChecksum string) error {
+// regularFileChecksum returns the SHA-256 in hex of the regular file at the slash path path in root.
+func regularFileChecksum(root *os.Root, path string) (string, error) {
 	if !fs.ValidPath(path) {
-		return errors.New("its path has to stay in the folder, with no . or .. in it")
+		return "", errors.New("its path has to stay in the folder, with no . or .. in it")
 	}
 	if err := checkIsRegular(root, path); err != nil {
-		return err
+		return "", err
 	}
-	fileChecksum, err := checksum(root.Open(filepath.FromSlash(path)))
-	if err == nil && fileChecksum != listedChecksum {
-		return errors.New("its checksum is not the one in the list")
-	}
-	return err
+	return checksum(root.Open(filepath.FromSlash(path)))
 }
 
 // checkIsRegular rejects a link, a folder or a pipe at the slash path path in root.
