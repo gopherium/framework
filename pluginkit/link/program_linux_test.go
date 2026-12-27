@@ -318,9 +318,7 @@ func TestALinkWithAStoreThatDoesNotFitLeavesNothing(t *testing.T) {
 	}{
 		"a store for another platform": {
 			change: func(_ map[string]string, list *filelist.Store) {
-				isArchitecture := func(s debug.BuildSetting) bool { return s.Key == "GOARCH" }
-				settings := list.BuildInfo.Settings
-				settings[slices.IndexFunc(settings, isArchitecture)].Value = "sparc64"
+				list.BuildInfo.Settings = []debug.BuildSetting{{Key: "GOARCH", Value: "sparc64"}, {Key: "GOOS", Value: "linux"}}
 			},
 			wantTexts: []string{"linux/sparc64"},
 		},

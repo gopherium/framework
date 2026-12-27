@@ -9,7 +9,8 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
-	"strings"
+
+	"github.com/gopherium/framework/pluginkit/link/internal/filelist"
 )
 
 // requiredSettings are the build settings a link repeats, so every program a store is made from has them.
@@ -20,12 +21,7 @@ var requiredSettings = map[string]string{
 
 // allowedKeys are the keys of the build settings a program may have with any value.
 var allowedKeys = []string{
-	"-tags", "DefaultGODEBUG", archEnvKey(runtime.GOARCH), "vcs", "vcs.revision", "vcs.time", "vcs.modified",
-}
-
-// archEnvKey returns the key the go command records the version of the architecture goarch under, such as GOAMD64.
-func archEnvKey(goarch string) string {
-	return "GO" + strings.ToUpper(strings.TrimSuffix(goarch, "le"))
+	"-tags", "DefaultGODEBUG", filelist.ArchEnvKey(runtime.GOARCH), "vcs", "vcs.revision", "vcs.time", "vcs.modified",
 }
 
 // checkSettings rejects a program with a build setting a link does not repeat.

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"slices"
+	"strings"
 
 	"github.com/gopherium/framework/pluginkit/wire"
 )
@@ -78,6 +79,11 @@ func (s *Store) Platform() string {
 	return s.Setting("GOOS") + "/" + s.Setting("GOARCH")
 }
 
+// ArchEnvKey returns the key the go command records the version of the architecture goarch under, such as GOAMD64.
+func ArchEnvKey(goarch string) string {
+	return "GO" + strings.ToUpper(strings.TrimSuffix(goarch, "le"))
+}
+
 // ReadStore reads the list of the store in folder and checks every file it names.
 func ReadStore(folder string) (*Store, error) {
 	store := &Store{}
@@ -86,10 +92,21 @@ func ReadStore(folder string) (*Store, error) {
 		return nil, err
 	}
 	store.Wiring, err = BackendWiring(store.Wiring)
-	if err := cmp.Or(err, store.checkMainFiles()); err != nil {
+	if err := cmp.Or(err, store.checkMainFiles(), store.checkGoSettings()); err != nil {
 		return nil, fmt.Errorf("%s: %w", storeFile, err)
 	}
 	return store, nil
+}
+
+// checkGoSettings rejects a store with a GO variable that is not about its platform among its build settings.
+func (s *Store) checkGoSettings() error {
+	platformKeys := []string{"GOOS", "GOARCH", ArchEnvKey(s.Setting("GOARCH"))}
+	for _, setting := range s.BuildInfo.Settings {
+		if strings.HasPrefix(setting.Key, "GO") && !slices.Contains(platformKeys, setting.Key) {
+			return fmt.Errorf("the build setting %s=%s is not about the platform", setting.Key, setting.Value)
+		}
+	}
+	return nil
 }
 
 // checkMainFiles rejects a store whose list lacks a file the main package is compiled from.

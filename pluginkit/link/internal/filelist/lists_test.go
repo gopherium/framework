@@ -8,6 +8,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 
@@ -66,6 +68,9 @@ func TestAStoreWithAListThatDoesNotFitIsRejected(t *testing.T) {
 			oldText: `"main.go"`, newText: `"../../../tools/link"`,
 			want: "store.json: the main package needs source/../tools/link",
 		},
+		"a setting that has the compiler write a file": {
+			oldText: `"GOOS"`, newText: `"GOSSADIR"`, want: "store.json: the build setting GOSSADIR=linux",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			folder := writeStore(t, storeFiles)
@@ -101,6 +106,33 @@ func TestAStoreWithFilesThatDoNotFitIsRejected(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			checkErrorMentions(t, checkStore(writeStore(t, tc.files)), tc.want)
 		})
+	}
+}
+
+func TestAStoreKeepsTheSettingsOfItsPlatform(t *testing.T) {
+	store := storeWithoutFiles()
+	store.BuildInfo.Settings = []debug.BuildSetting{
+		{Key: "-tags", Value: "embedweb"}, {Key: "GOARCH", Value: "ppc64le"}, {Key: "GOOS", Value: "linux"},
+		{Key: "GOPPC64", Value: "power9"},
+	}
+	writer, folder := newWriter(t, storeFiles)
+	if err := writer.FinishStore(store); err != nil {
+		t.Fatal(err)
+	}
+
+	if settings := readStore(t, folder).BuildInfo.Settings; !slices.Equal(settings, store.BuildInfo.Settings) {
+		t.Errorf("the settings are %v, want %v", settings, store.BuildInfo.Settings)
+	}
+}
+
+func TestArchEnvKeyIsTheOneTheGoCommandRecords(t *testing.T) {
+	for goarch, want := range map[string]string{
+		"386": "GO386", "amd64": "GOAMD64", "arm": "GOARM", "arm64": "GOARM64", "mips": "GOMIPS", "mipsle": "GOMIPS",
+		"mips64": "GOMIPS64", "mips64le": "GOMIPS64", "ppc64": "GOPPC64", "ppc64le": "GOPPC64", "riscv64": "GORISCV64",
+	} {
+		if got := filelist.ArchEnvKey(goarch); got != want {
+			t.Errorf("ArchEnvKey(%s) = %s, want %s", goarch, got, want)
+		}
 	}
 }
 
