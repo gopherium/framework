@@ -3,6 +3,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
 
 import {
+	formatBytes,
 	formatDate,
 	formatList,
 	formatMoney,
@@ -12,6 +13,9 @@ import {
 	rememberFormatLocale,
 	rememberLocale,
 } from '../src/index.js'
+
+/** unitSymbols are the symbols of the units a number of bytes is written in, from the smallest up. */
+const unitSymbols = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'] as const
 
 afterEach(() => {
 	vi.unstubAllEnvs()
@@ -167,6 +171,51 @@ test('writes an amount of euros after its number', () => {
 	rememberFormatLocale('es-ES')
 
 	expect(formatMoney(1234.56, 'EUR')).toBe('1.234,56 €')
+})
+
+test('writes a number of bytes in the largest unit that leaves it at one or more', () => {
+	rememberFormatLocale('es-ES')
+
+	expect(formatBytes(1, unitSymbols)).toBe('1 B')
+	expect(formatBytes(694, unitSymbols)).toBe('694 B')
+	expect(formatBytes(1023, unitSymbols)).toBe('1.023 B')
+	expect(unitSymbols.map((_, step) => formatBytes(1024 ** step, unitSymbols))).toEqual([
+		'1 B',
+		'1 KB',
+		'1 MB',
+		'1 GB',
+		'1 TB',
+		'1 PB',
+		'1 EB',
+		'1 ZB',
+		'1 YB',
+	])
+})
+
+test('writes zero bytes in the smallest unit', () => {
+	expect(formatBytes(0, unitSymbols)).toBe('0 B')
+})
+
+test('writes a number of bytes without decimals, or with the ones a screen asks for', () => {
+	rememberFormatLocale('es-ES')
+
+	expect(formatBytes(4.2 * 1024 ** 3, unitSymbols)).toBe('4 GB')
+	expect(formatBytes(4.2 * 1024 ** 3, unitSymbols, { maximumFractionDigits: 1 })).toBe('4,2 GB')
+	expect(formatBytes(5 * 1024 ** 3, unitSymbols, { maximumFractionDigits: 1 })).toBe('5 GB')
+	expect(formatBytes(5 * 1024 ** 3, unitSymbols, { minimumFractionDigits: 1 })).toBe('5,0 GB')
+})
+
+test('keeps a number of bytes in its unit when the amount rounds up to the next one', () => {
+	rememberFormatLocale('es-ES')
+
+	expect(formatBytes(1024 ** 2 - 1, unitSymbols)).toBe('1.024 KB')
+})
+
+test('writes a number of bytes past the largest unit it is handed in that unit', () => {
+	rememberFormatLocale('es-ES')
+
+	expect(formatBytes(5 * 1024 ** 2, ['B', 'KB'])).toBe('5.120 KB')
+	expect(formatBytes(5 * 1024, ['B'])).toBe('5.120 B')
 })
 
 test('keeps the format locale whatever language the interface stands in', () => {

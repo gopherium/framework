@@ -17,6 +17,12 @@ const DAY: Intl.DateTimeFormatOptions = { day: '2-digit', month: '2-digit', year
 /** CLOCK is how a time is written. */
 const CLOCK: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' }
 
+/** NO_DECIMALS is how a number of bytes is written unless the caller asks otherwise. */
+const NO_DECIMALS: Intl.NumberFormatOptions = { maximumFractionDigits: 0 }
+
+/** UNIT_RATIO is how many of one unit of bytes the next unit holds. */
+const UNIT_RATIO = 1024
+
 /** DATE_OPTIONS names every option a date format reads, other than its time zone. */
 const DATE_OPTIONS = [
 	'calendar',
@@ -123,6 +129,31 @@ export function formatWeekday(at: Date | string): string {
  */
 export function formatNumber(value: number, options: Intl.NumberFormatOptions = {}): string {
 	return new Intl.NumberFormat(formatLocale(), { ...options, useGrouping: 'always' }).format(value)
+}
+
+/**
+ * Returns a number of bytes in the format locale, in the largest unit that leaves it at one or more.
+ * @param bytes - The number of bytes.
+ * @param unitSymbols - The symbols of the units, from bytes up, each unit holding 1024 of the one before it.
+ * @param options - How many decimals to write it with, none by default.
+ * @returns The size, such as 694 B.
+ */
+export function formatBytes(
+	bytes: number,
+	unitSymbols: readonly [string, ...string[]],
+	options: Intl.NumberFormatOptions = NO_DECIMALS,
+): string {
+	const [byteSymbol, ...largerUnitSymbols] = unitSymbols
+	let unitSymbol = byteSymbol
+	let amount = bytes
+	for (const largerUnitSymbol of largerUnitSymbols) {
+		if (amount < UNIT_RATIO) {
+			break
+		}
+		amount /= UNIT_RATIO
+		unitSymbol = largerUnitSymbol
+	}
+	return `${formatNumber(amount, options)} ${unitSymbol}`
 }
 
 /**
