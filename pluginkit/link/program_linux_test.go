@@ -437,13 +437,16 @@ func TestAnotherProgramStaysWhenTheSymlinkToTheFolderOfTheNewOneIsSwitched(t *te
 		t.Fatal(err)
 	}
 	store := changedStore(t, func(files map[string]string, _ *filelist.Store) {
-		files["tools/compile"] = newTextFile(t, "#!/bin/sh\n/bin/ln -sfn older '"+currentFolder+"'\nexit 1\n")
+		files["tools/compile"] = newTextFile(t, "#!/bin/sh\n/bin/ln -sfn older "+shellQuote(currentFolder)+"\nexit 1\n")
 	})
 
 	_, err = link.WriteProgram(t.Context(), newInputs(t, store), filepath.Join(currentFolder, "greeter"), releaseOptions)
 
 	if err == nil || !strings.Contains(err.Error(), "compile") {
 		t.Errorf("WriteProgram() = %v, want the error of the compiler", err)
+	}
+	if target, err := os.Readlink(currentFolder); target != "older" {
+		t.Errorf("the symlink leads to %q, %v, want older after the switch", target, err)
 	}
 	if data, err := os.ReadFile(olderFile); string(data) != "older" {
 		t.Errorf("the older program holds %q, %v, want it as it was", data, err)

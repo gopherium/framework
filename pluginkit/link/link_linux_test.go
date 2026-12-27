@@ -161,6 +161,9 @@ func newTextFile(t *testing.T, text string) string {
 	return file
 }
 
+// shellQuote returns text as one word of a shell script.
+func shellQuote(text string) string { return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'" }
+
 // checkErrorMentions reports a failure for each of texts that err does not hold.
 func checkErrorMentions(t *testing.T, err error, texts ...string) {
 	t.Helper()
