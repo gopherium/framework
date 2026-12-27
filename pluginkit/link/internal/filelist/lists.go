@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package filelist holds the lists that name every file of a store and of a compiled plugin with its checksum.
+package filelist
+
+import (
+	"cmp"
+	"fmt"
+	"os"
+	"regexp"
+	"runtime/debug"
+	"slices"
+
+	"github.com/gopherium/framework/pluginkit/wire"
+)
+
+// The names of the lists and of the plugin's manifest.
+const (
+	storeFile  = "store.json"
+	pluginFile = "compiled-plugin.json"
+	// ManifestFile is the name of a plugin's manifest.
+	ManifestFile = "plugin.json"
+)
+
+// Store is what store.json, the list of a store, holds.
+type Store struct {
+	// Version and Commit are those of the program, and BuildInfo is what the released program answers about itself.
+	Version   string          `json:"version"`
+	Commit    string          `json:"commit"`
+	BuildInfo debug.BuildInfo `json:"build_info"`
+	// VariableNames are the string variables the linker set in the released program, in the order of its flags.
+	VariableNames []string    `json:"variable_names"`
+	Main          MainPackage `json:"main"`
+	// Wiring is how a link generates the program's list of plugins.
+	Wiring wire.Config `json:"wiring"`
+	List
+}
+
+// MainPackage is what a link needs to compile the main package of a program again.
+type MainPackage struct {
+	// LanguageVersion is the Go version of the program's module, such as go1.27.
+	LanguageVersion string   `json:"language_version"`
+	GoFiles         []string `json:"go_files"`
+	// EmbedFilesByPattern are the files each embed pattern of the package matches.
+	EmbedFilesByPattern map[string][]string `json:"embedded_files"`
+}
+
+// Plugin is what compiled-plugin.json, the list of a compiled plugin, holds and, once read, its manifest.
+type Plugin struct {
+	// ProgramVersion and StoreChecksum are those of the store the plugin was compiled against.
+	ProgramVersion string        `json:"program_version"`
+	StoreChecksum  string        `json:"store_checksum"`
+	Modules        []Module      `json:"modules"`
+	Manifest       wire.Manifest `json:"-"`
+	List
+}
+
+// Module is one module a compiled plugin holds packages of.
+type Module struct {
+	Path    string `json:"path"`
+	Version string `json:"version"`
+	Sum     string `json:"sum"`
+}
+
+// GeneratedFiles returns the slash paths of the files of a program a link writes again with wiring.
+func GeneratedFiles(wiring wire.Config) []string {
+	files := []string{wiring.GoWiringPath, wiring.ManifestIndexPath, wiring.GoRegistryPath}
+	return slices.DeleteFunc(files, func(file string) bool { return file == "" })
+}
+
+// Setting returns the build setting called key of the released program, empty when it has none.
+func (s *Store) Setting(key string) string {
+	for _, setting := range s.BuildInfo.Settings {
+		if setting.Key == key {
+			return setting.Value
+		}
+	}
+	return ""
+}
+
+// Platform returns the platform of the program, such as linux/amd64.
+func (s *Store) Platform() string {
+	return s.Setting("GOOS") + "/" + s.Setting("GOARCH")
+}
+
+// ReadStore reads the list of the store in folder and checks every file it names.
+func ReadStore(folder string) (*Store, error) {
+	store := &Store{}
+	err := store.read(folder, storeFile, store, ToolsFolder+"compile", ToolsFolder+"link")
+	if err := cmp.Or(err, checkVersion(store.Version)); err != nil {
+		return nil, err
+	}
+	return store, nil
+}
+
+// ReadPlugin reads the list of the compiled plugin in folder, checks every file it names and reads its manifest.
+func ReadPlugin(folder string) (*Plugin, error) {
+	plugin := &Plugin{}
+	if err := cmp.Or(plugin.read(folder, pluginFile, plugin, ManifestFile), checkModules(plugin.Modules)); err != nil {
+		return nil, err
+	}
+	manifest, err := wire.Read(os.DirFS(plugin.Folder))
+	if err := cmp.Or(err, checkVersion(manifest.Version)); err != nil {
+		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
+	}
+	if plugin.Archives[manifest.Backend] == "" {
+		return nil, fmt.Errorf("%s names no package %q, the backend in %s", pluginFile, manifest.Backend, ManifestFile)
+	}
+	plugin.Manifest = manifest
+	return plugin, nil
+}
+
+// versionPattern matches a semantic version with no v in front.
+var versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$`)
+
+// checkVersion rejects a text that is no version such as 1.4.0.
+func checkVersion(version string) error {
+	if !versionPattern.MatchString(version) {
+		return fmt.Errorf("%q is no version such as 1.4.0", version)
+	}
+	return nil
+}
+
+// modulePattern matches the path, the version and the sum of a module, parted by one space each.
+var modulePattern = regexp.MustCompile(`^[A-Za-z0-9._~/-]+ v[A-Za-z0-9.+-]+ (h1:[A-Za-z0-9+/=]+)?$`)
+
+// checkModules rejects a module whose text would break a line of a program's module list.
+func checkModules(modules []Module) error {
+	for _, module := range modules {
+		text := module.Path + " " + module.Version + " " + module.Sum
+		if !modulePattern.MatchString(text) {
+			return fmt.Errorf("%q in %s is no module with its version and sum", text, pluginFile)
+		}
+	}
+	return nil
+}
