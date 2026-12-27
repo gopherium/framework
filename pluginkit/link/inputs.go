@@ -118,6 +118,20 @@ func checkPackageCopies(plugin, otherPlugin *Plugin) error {
 	return nil
 }
 
+// checkFiles rejects a file of the store or of a plugin that changed since it was read.
+func (i *Inputs) checkFiles() error {
+	lists := []filelist.List{i.store.list.List}
+	for _, plugin := range i.plugins {
+		lists = append(lists, plugin.list.List)
+	}
+	for _, list := range lists {
+		if err := list.CheckFiles(); err != nil {
+			return fmt.Errorf("the folder %s changed while the program was linked: %w", list.Folder, err)
+		}
+	}
+	return nil
+}
+
 // archives returns the file of every package but main by import path.
 func (i *Inputs) archives() map[string]string {
 	archives := maps.Clone(i.store.list.Archives)

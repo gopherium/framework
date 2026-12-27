@@ -454,6 +454,39 @@ func TestAnotherProgramStaysWhenTheSymlinkToTheFolderOfTheNewOneIsSwitched(t *te
 	checkFolderIsEmpty(t, newFolder)
 }
 
+func TestALinkWhoseFilesChangeWhileItRunsLeavesNothing(t *testing.T) {
+	t.Parallel()
+	for name, changedPath := range map[string]string{
+		"a file of the store": "packages/fmt.a", "a file of a plugin": "packages/example.com/hello.a",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			changeScript, folder := filepath.Join(t.TempDir(), "change"), t.TempDir()
+			storeCopyFolder := copyStore(t, func(files map[string]string, _ *filelist.Store) {
+				files["tools/link"] = newTextFile(t,
+					"#!/bin/sh\n"+shellQuote(files["tools/link"])+` "$@" && . `+shellQuote(changeScript)+"\n")
+			})
+			store := readStoreIn(t, storeCopyFolder)
+			pluginCopyFolder := copyPlugin(t, "hello", "v0.1.0", func(_ map[string]string, list *filelist.Plugin) {
+				list.StoreChecksum = store.Checksum
+			})
+			inputs := newInputs(t, store, readPluginIn(t, pluginCopyFolder))
+			script := "for folder in " + shellQuote(storeCopyFolder) + " " + shellQuote(pluginCopyFolder) + "; do\n" +
+				"\ttest ! -f \"$folder/" + changedPath + "\" || echo changed >> \"$folder/" + changedPath + "\"\ndone\n"
+			if err := os.WriteFile(changeScript, []byte(script), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := link.WriteProgram(t.Context(), inputs, filepath.Join(folder, "greeter"), releaseOptions)
+
+			if !errors.Is(err, link.ErrFileDamaged) || !strings.Contains(err.Error(), changedPath) {
+				t.Errorf("WriteProgram() = %v, want %v with %s named", err, link.ErrFileDamaged, changedPath)
+			}
+			checkFolderIsEmpty(t, folder)
+		})
+	}
+}
+
 func TestAProgramCannotTakeTheNameOfARecord(t *testing.T) {
 	t.Parallel()
 	inputs, folder := newInputs(t, readStore(t)), t.TempDir()

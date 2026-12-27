@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -314,6 +315,30 @@ func TestReadPluginNamesADamagedFile(t *testing.T) {
 	replaceInFile(t, filepath.Join(folder, "plugin.json"), "Hello", "Goodbye")
 
 	checkDamageError(t, checkPlugin(folder), "plugin.json")
+}
+
+func TestCheckFilesNamesAFileThatChangedSinceItsListWasRead(t *testing.T) {
+	store := readStore(t, writeStore(t, storeFiles))
+	if err := store.CheckFiles(); err != nil {
+		t.Fatal(err)
+	}
+	replaceInFile(t, filepath.Join(store.Folder, "tools", "link"), "the", "another")
+
+	checkDamageError(t, store.CheckFiles(), "tools/link")
+}
+
+func TestCheckFilesNamesAFolderThatIsGone(t *testing.T) {
+	store := readStore(t, writeStore(t, storeFiles))
+	if err := os.RemoveAll(store.Folder); err != nil {
+		t.Fatal(err)
+	}
+
+	err := store.CheckFiles()
+
+	checkDamageError(t, err, store.Folder)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("CheckFiles() = %v, want %v in it", err, fs.ErrNotExist)
+	}
 }
 
 func TestAFileIsReadOnlyByItsPathInTheFolder(t *testing.T) {

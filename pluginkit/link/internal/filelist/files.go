@@ -54,16 +54,7 @@ func (l *List) read(folder, name string, list any, requiredFiles ...string) erro
 	if err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(folder)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	err = checkIsRegular(root, name)
-	var data []byte
-	if err == nil {
-		data, err = root.ReadFile(name)
-	}
+	data, err := readRegularFile(folder, name)
 	if err := cmp.Or(err, json.Unmarshal(data, list)); err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrFileDamaged, name, err)
 	}
@@ -80,7 +71,20 @@ func (l *List) read(folder, name string, list any, requiredFiles ...string) erro
 	if err := l.findArchives(); err != nil {
 		return err
 	}
-	return l.checkFiles(root)
+	return l.CheckFiles()
+}
+
+// readRegularFile returns the content of the file called name in folder, or rejects a link, a folder or a pipe.
+func readRegularFile(folder, name string) ([]byte, error) {
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	if err := checkIsRegular(root, name); err != nil {
+		return nil, err
+	}
+	return root.ReadFile(name)
 }
 
 // RealPath returns the path of folder from the root of the file system, with no symbolic link in it.
@@ -117,8 +121,13 @@ func (l *List) findArchives() error {
 	return nil
 }
 
-// checkFiles rejects the first file by path that root lacks or holds with another content.
-func (l *List) checkFiles(root *os.Root) error {
+// CheckFiles rejects the first file by path that the folder lacks or holds with another content.
+func (l *List) CheckFiles() error {
+	root, err := os.OpenRoot(l.Folder)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrFileDamaged, err)
+	}
+	defer func() { _ = root.Close() }()
 	for _, path := range slices.Sorted(maps.Keys(l.FileChecksums)) {
 		if err := checkFile(root, path, l.FileChecksums[path]); err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrFileDamaged, path, err)

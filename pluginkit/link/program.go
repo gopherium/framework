@@ -110,5 +110,8 @@ func (i *Inputs) linkProgram(ctx context.Context, workFolder, programFile string
 	for _, variable := range opts.Variables {
 		source.Variables = append(source.Variables, variable.Name+"="+variable.Value)
 	}
-	return tools.Link(ctx, source, programFile)
+	if err := tools.Link(ctx, source, programFile); err != nil {
+		return err
+	}
+	return i.checkFiles()
 }
