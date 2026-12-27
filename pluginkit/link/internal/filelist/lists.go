@@ -7,8 +7,10 @@ import (
 	"cmp"
 	"fmt"
 	"os"
+	"path"
 	"regexp"
 	"runtime/debug"
+	"slices"
 
 	"github.com/gopherium/framework/pluginkit/wire"
 )
@@ -84,10 +86,31 @@ func ReadStore(folder string) (*Store, error) {
 		return nil, err
 	}
 	store.Wiring, err = BackendWiring(store.Wiring)
-	if err != nil {
+	if err := cmp.Or(err, store.checkMainFiles()); err != nil {
 		return nil, fmt.Errorf("%s: %w", storeFile, err)
 	}
 	return store, nil
+}
+
+// checkMainFiles rejects a store whose list lacks a file the main package is compiled from.
+func (s *Store) checkMainFiles() error {
+	mainFolder := path.Dir(s.Wiring.GoWiringPath)
+	for _, name := range s.Main.fileNames() {
+		if file := SourceFolder + path.Join(mainFolder, name); s.FileChecksums[file] == "" {
+			return fmt.Errorf("the main package needs %s, which the list does not name", file)
+		}
+	}
+	return nil
+}
+
+// fileNames returns the sorted names of the Go files and the embedded files of the package.
+func (m MainPackage) fileNames() []string {
+	names := slices.Clone(m.GoFiles)
+	for _, embedFiles := range m.EmbedFilesByPattern {
+		names = append(names, embedFiles...)
+	}
+	slices.Sort(names)
+	return names
 }
 
 // ReadPlugin reads the list of the compiled plugin in folder, checks every file it names and reads its manifest.

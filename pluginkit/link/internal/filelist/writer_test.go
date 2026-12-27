@@ -111,12 +111,14 @@ func TestAWriterCopiesAFileWithTheAskedMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	modes := map[string]fs.FileMode{"tools/compile": 0o700, "tools/link": 0o600}
+	store := storeWithoutFiles()
+	store.Main = filelist.MainPackage{}
 	writer, folder := newWriter(t, nil)
 	for path, mode := range modes {
 		writer.Copy(path, sourceFile, mode)
 	}
 
-	err := writer.FinishStore(storeWithoutFiles())
+	err := writer.FinishStore(store)
 
 	if err := errors.Join(err, checkStore(folder)); err != nil {
 		t.Errorf("the store with the copies is rejected: %v", err)

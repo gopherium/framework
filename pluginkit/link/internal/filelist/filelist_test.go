@@ -23,13 +23,14 @@ import (
 
 // storeFiles are the files of a small store, by slash path.
 var storeFiles = map[string]string{
-	"tools/compile":                  "the compiler",
-	"tools/link":                     "the linker",
-	"packages/fmt.a":                 "the package fmt",
-	"packages/example.com/words.a":   "the package words",
-	"source/cmd/greeter/main.go":     "package main",
-	"source/plugins/hi/plugin.json":  "{}",
-	"packages/vendor/golang.org/x.a": "a package of the standard library",
+	"tools/compile":                         "the compiler",
+	"tools/link":                            "the linker",
+	"packages/fmt.a":                        "the package fmt",
+	"packages/example.com/words.a":          "the package words",
+	"source/cmd/greeter/main.go":            "package main",
+	"source/cmd/greeter/plugins_index.json": "[]",
+	"source/plugins/hi/plugin.json":         "{}",
+	"packages/vendor/golang.org/x.a":        "a package of the standard library",
 }
 
 // pluginFiles are the files of a small compiled plugin, by slash path.

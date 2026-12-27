@@ -62,6 +62,10 @@ func TestAStoreWithAListThatDoesNotFitIsRejected(t *testing.T) {
 			oldText: `"cmd/greeter/plugins_gen.go"`, newText: `"../../plugins_gen.go"`,
 			want: `store.json: the path "../../plugins_gen.go" of the wiring`,
 		},
+		"a Go file outside the source of the program": {
+			oldText: `"main.go"`, newText: `"../../../tools/link"`,
+			want: "store.json: the main package needs source/../tools/link",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			folder := writeStore(t, storeFiles)
@@ -84,6 +88,14 @@ func TestAStoreWithFilesThatDoNotFitIsRejected(t *testing.T) {
 		"a package whose path would break a line": {
 			files: filesWithEntry(storeFiles, "packages/a=b.a", "a package"),
 			want:  `"packages/a=b.a" is no path of a package`,
+		},
+		"no Go file of the main package": {
+			files: filesWithoutEntry(storeFiles, "source/cmd/greeter/main.go"),
+			want:  "store.json: the main package needs source/cmd/greeter/main.go",
+		},
+		"no embedded file of the main package": {
+			files: filesWithoutEntry(storeFiles, "source/cmd/greeter/plugins_index.json"),
+			want:  "store.json: the main package needs source/cmd/greeter/plugins_index.json",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
