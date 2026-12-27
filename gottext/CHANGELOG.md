@@ -5,6 +5,12 @@ versioning follows [Semantic Versioning](https://semver.org/). While at 0.x,
 minor releases may break. Releases are tagged `gottext/vX.Y.Z` and publish
 from CI.
 
+## [Unreleased]
+
+### Added
+
+- `formatBytes` writes a number of bytes in the largest unit that leaves it at one or more, such as 694 B or 4 GB, with the unit symbols it is handed.
+
 ## [0.8.2] - 2026-11-22
 
 ### Added

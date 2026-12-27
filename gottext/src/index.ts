@@ -2,6 +2,7 @@
 
 export { displayLocale, rememberLocale } from './display.js'
 export {
+	formatBytes,
 	formatDate,
 	formatList,
 	formatMoney,
