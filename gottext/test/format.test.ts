@@ -203,6 +203,17 @@ test('writes a number of bytes without decimals, or with the ones a screen asks 
 	expect(formatBytes(4.2 * 1024 ** 3, unitSymbols, { maximumFractionDigits: 1 })).toBe('4,2 GB')
 	expect(formatBytes(5 * 1024 ** 3, unitSymbols, { maximumFractionDigits: 1 })).toBe('5 GB')
 	expect(formatBytes(5 * 1024 ** 3, unitSymbols, { minimumFractionDigits: 1 })).toBe('5,0 GB')
+	expect(formatBytes(4.26 * 1024 ** 3, unitSymbols, { minimumFractionDigits: 1 })).toBe('4,3 GB')
+	expect(formatBytes(4.26 * 1024, unitSymbols, { minimumFractionDigits: 1, maximumFractionDigits: 2 })).toBe('4,26 KB')
+	expect(formatBytes(4.26 * 1024 ** 3, unitSymbols, { maximumSignificantDigits: 2 })).toBe('4,3 GB')
+})
+
+test('writes a number of bytes without decimals when the options a screen hands name none', () => {
+	rememberFormatLocale('es-ES')
+
+	expect(formatBytes(4.26 * 1024 ** 3, unitSymbols, {})).toBe('4 GB')
+	expect(formatBytes(4.26 * 1024 ** 3, unitSymbols, { maximumFractionDigits: undefined })).toBe('4 GB')
+	expect(formatBytes(4.26 * 1024 ** 3, unitSymbols, { signDisplay: 'always' })).toBe('+4 GB')
 })
 
 test('keeps a number of bytes in its unit when the amount rounds up to the next one', () => {

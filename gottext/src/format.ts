@@ -17,9 +17,6 @@ const DAY: Intl.DateTimeFormatOptions = { day: '2-digit', month: '2-digit', year
 /** CLOCK is how a time is written. */
 const CLOCK: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' }
 
-/** NO_DECIMALS is how a number of bytes is written unless the caller asks otherwise. */
-const NO_DECIMALS: Intl.NumberFormatOptions = { maximumFractionDigits: 0 }
-
 /** UNIT_RATIO is how many of one unit of bytes the next unit holds. */
 const UNIT_RATIO = 1024
 
@@ -135,14 +132,15 @@ export function formatNumber(value: number, options: Intl.NumberFormatOptions = 
  * Returns a number of bytes in the format locale, in the largest unit that leaves it at one or more.
  * @param bytes - The number of bytes.
  * @param unitSymbols - The symbols of the units, from bytes up, each unit holding 1024 of the one before it.
- * @param options - How many decimals to write it with, none by default.
+ * @param options - How to write it, without decimals unless the options ask for them.
  * @returns The size, such as 694 B.
  */
 export function formatBytes(
 	bytes: number,
 	unitSymbols: readonly [string, ...string[]],
-	options: Intl.NumberFormatOptions = NO_DECIMALS,
+	options: Intl.NumberFormatOptions = {},
 ): string {
+	const { minimumFractionDigits = 0, maximumFractionDigits = minimumFractionDigits } = options
 	const [byteSymbol, ...largerUnitSymbols] = unitSymbols
 	let unitSymbol = byteSymbol
 	let amount = bytes
@@ -153,7 +151,7 @@ export function formatBytes(
 		amount /= UNIT_RATIO
 		unitSymbol = largerUnitSymbol
 	}
-	return `${formatNumber(amount, options)} ${unitSymbol}`
+	return `${formatNumber(amount, { ...options, maximumFractionDigits })} ${unitSymbol}`
 }
 
 /**
