@@ -127,6 +127,18 @@ func TestParseMultikeyRejectsAKeyOfTheWrongLength(t *testing.T) {
 	}
 }
 
+func TestParseMultikeyRejectsALongTextBeforeItDecodesIt(t *testing.T) {
+	t.Parallel()
+
+	for size, want := range map[int]string{128: "codec", 129: "129 characters"} {
+		key, err := signature.ParseMultikey("z" + strings.Repeat("2", size-1))
+
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ParseMultikey of %d characters = %v, %v, want an error that names %q", size, key, err, want)
+		}
+	}
+}
+
 func TestMultikeyRejectsKeysItCannotWrite(t *testing.T) {
 	t.Parallel()
 

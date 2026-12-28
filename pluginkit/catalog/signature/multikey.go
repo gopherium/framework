@@ -20,6 +20,9 @@ import (
 // multibasePrefix marks a Multikey's text as base58btc.
 const multibasePrefix = "z"
 
+// maxMultikeySize is the most characters a Multikey can have, more than any key read here needs.
+const maxMultikeySize = 128
+
 // codecSize is the length of the multicodec prefix of every key a Multikey here holds.
 const codecSize = 2
 
@@ -114,8 +117,12 @@ func multikeyPayload(key crypto.PublicKey) ([]byte, error) {
 	}
 }
 
-// decodeMultikey returns the payload of a Multikey's text, rejecting text too short to name a codec.
+// decodeMultikey returns the payload of a Multikey's text, rejecting text that is too long or names no codec.
 func decodeMultikey(text string) ([]byte, error) {
+	if len(text) > maxMultikeySize {
+		return nil, fmt.Errorf("signature: rejected a Multikey of %d characters, which has at most %d", len(text),
+			maxMultikeySize)
+	}
 	base58Text, found := strings.CutPrefix(text, multibasePrefix)
 	if !found {
 		return nil, errors.New("signature: rejected a Multikey that does not start with z, the base58btc prefix")
