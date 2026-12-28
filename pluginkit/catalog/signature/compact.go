@@ -10,6 +10,7 @@ import (
 	"encoding/asn1"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"math/big"
 )
 
@@ -30,7 +31,10 @@ func SignCompact(key *ecdsa.PrivateKey, message []byte) (string, error) {
 		return "", errNotP256
 	}
 	digest := sha256.Sum256(message)
-	der, _ := ecdsa.SignASN1(rand.Reader, key, digest[:])
+	der, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+	if err != nil {
+		return "", fmt.Errorf("signature: signing with a P-256 key: %w", err)
+	}
 	var numbers asn1Signature
 	_, _ = asn1.Unmarshal(der, &numbers)
 	if numbers.S.Cmp(halfOrder()) > 0 {

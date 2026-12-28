@@ -133,6 +133,7 @@ func TestMultikeyRejectsKeysItCannotWrite(t *testing.T) {
 	cases := map[string]crypto.PublicKey{
 		"an Ed25519 key of 31 bytes": ed25519.PublicKey(make([]byte, 31)),
 		"a P-384 key":                &newECDSAKey(t, elliptic.P384()).PublicKey,
+		"a P-256 key off the curve":  &newKeyOffItsCurve(t).PublicKey,
 		"an RSA key":                 &rsa.PublicKey{},
 	}
 	for name, key := range cases {

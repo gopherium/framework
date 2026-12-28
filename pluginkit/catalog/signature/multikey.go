@@ -104,7 +104,11 @@ func multikeyPayload(key crypto.PublicKey) ([]byte, error) {
 		if key.Curve != elliptic.P256() {
 			return nil, errNotP256
 		}
-		return slices.Concat(p256Codec, compressP256(key)), nil
+		compressedPoint, err := compressP256(key)
+		if err != nil {
+			return nil, err
+		}
+		return slices.Concat(p256Codec, compressedPoint), nil
 	default:
 		return nil, fmt.Errorf("signature: rejected a %T key: a Multikey holds Ed25519 or P-256", key)
 	}
@@ -138,10 +142,13 @@ func parseEd25519(key []byte) (crypto.PublicKey, error) {
 	return ed25519.PublicKey(key), nil
 }
 
-// compressP256 returns the 33-byte compressed point of a P-256 key.
-func compressP256(key *ecdsa.PublicKey) []byte {
-	point, _ := key.Bytes()
-	return append([]byte{2 | point[2*p256CoordinateSize]&1}, point[1:1+p256CoordinateSize]...)
+// compressP256 returns the 33-byte compressed point of a P-256 key, rejecting a point off the curve.
+func compressP256(key *ecdsa.PublicKey) ([]byte, error) {
+	point, err := key.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("signature: rejected a P-256 key: %w", err)
+	}
+	return append([]byte{2 | point[2*p256CoordinateSize]&1}, point[1:1+p256CoordinateSize]...), nil
 }
 
 // parseP256 returns the P-256 key a compressed point names, rejecting a point off the curve.

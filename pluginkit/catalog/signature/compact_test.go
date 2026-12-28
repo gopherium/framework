@@ -35,6 +35,14 @@ func newECDSAKey(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
 	return key
 }
 
+// newKeyOffItsCurve returns a signing key that names the curve P-256, with the numbers of a P-384 key.
+func newKeyOffItsCurve(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	key := newECDSAKey(t, elliptic.P384())
+	key.Curve = elliptic.P256()
+	return key
+}
+
 // signCompact returns the compact signature of message by key.
 func signCompact(t *testing.T, key *ecdsa.PrivateKey, message []byte) string {
 	t.Helper()
@@ -147,6 +155,16 @@ func TestVerifyCompactRejectsEveryOtherEncoding(t *testing.T) {
 		if err := signature.VerifyCompact(&key.PublicKey, []byte("keys"), text); err == nil {
 			t.Errorf("VerifyCompact() on %s = nil, want it rejected", name)
 		}
+	}
+}
+
+func TestSignCompactRejectsAKeyThatIsNotOnItsCurve(t *testing.T) {
+	t.Parallel()
+
+	compactSignature, err := signature.SignCompact(newKeyOffItsCurve(t), []byte("keys"))
+
+	if err == nil || !strings.Contains(err.Error(), "signature: ") {
+		t.Errorf("SignCompact() = %q, %v with a key that is not on its curve, want it rejected", compactSignature, err)
 	}
 }
 
