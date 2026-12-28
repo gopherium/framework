@@ -77,9 +77,23 @@ func (s *webServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.NotFound(w, r)
 }
 
+// receivedRequests returns the requests the web server has received so far.
+func (s *webServer) receivedRequests() []*http.Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.requests)
+}
+
+// handleFunc answers the path with handler from now on.
+func (s *webServer) handleFunc(path string, handler http.HandlerFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.handlers["/packages/"+path] = handler
+}
+
 // serveFile answers the path with content from now on.
 func (s *webServer) serveFile(path string, content []byte) {
-	s.handlers["/packages/"+path] = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(content) }
+	s.handleFunc(path, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(content) })
 }
 
 // publish serves listFile as the list 20 and a timestamp file that names it, valid until 8 January.
@@ -178,7 +192,7 @@ func TestARequestAsksForACompressedFileAndSaysNothingElse(t *testing.T) {
 
 	var addresses []string
 	wantHeader := http.Header{"Accept-Encoding": {"gzip"}, "User-Agent": {"Go-http-client/1.1"}}
-	for _, request := range server.requests {
+	for _, request := range server.receivedRequests() {
 		addresses = append(addresses, request.RequestURI)
 		if !reflect.DeepEqual(request.Header, wantHeader) {
 			t.Errorf("the request for %s has the header %v, want %v", request.RequestURI, request.Header, wantHeader)
@@ -231,8 +245,8 @@ func TestATimestampFileThatCannotBeTrustedIsRejected(t *testing.T) {
 				t.Errorf("FetchList() = %+v, want no list", list)
 			}
 			checkErrorNames(t, err, append(tc.wantTexts, "catalog: ", server.URL+"/packages/v1/timestamp.txt")...)
-			if len(server.requests) != 1 {
-				t.Errorf("the repository was asked %d times, want once", len(server.requests))
+			if count := len(server.receivedRequests()); count != 1 {
+				t.Errorf("the repository was asked %d times, want once", count)
 			}
 		})
 	}
@@ -332,11 +346,11 @@ func TestAFileWithoutAnEndIsNotReadToTheEnd(t *testing.T) {
 
 			server := newWebServer(t)
 			server.publish(t, signList(t, newList(), listKey))
-			server.handlers["/packages/"+path] = func(w http.ResponseWriter, _ *http.Request) {
+			server.handleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
 				for err := error(nil); err == nil; {
 					_, err = w.Write(make([]byte, 1<<16))
 				}
-			}
+			})
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 
@@ -394,7 +408,7 @@ func TestAnErrorHasNoTextOfTheServer(t *testing.T) {
 
 			server := newWebServer(t)
 			server.publish(t, listFile)
-			server.handlers["/packages/"+catalog.TimestampPath] = tc.handler
+			server.handleFunc(catalog.TimestampPath, tc.handler)
 
 			_, err := server.newRepository(t).FetchList(t.Context(), 10, january(2))
 
@@ -427,16 +441,16 @@ func TestNoRedirectIsFollowed(t *testing.T) {
 	listFile := signList(t, newList(), listKey)
 	server.publish(t, listFile)
 	server.serveFile("moved.txt", listFile)
-	server.handlers["/packages/"+catalog.ListPath(20)] = func(w http.ResponseWriter, r *http.Request) {
+	server.handleFunc(catalog.ListPath(20), func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/packages/moved.txt", http.StatusFound)
-	}
+	})
 	repository := server.newRepository(t)
 
 	_, err := repository.FetchList(t.Context(), 10, january(2))
 
 	checkErrorNames(t, err, "v1/lists/20.txt", "302")
-	if len(server.requests) != 2 {
-		t.Errorf("the web server was asked %d times, want 2", len(server.requests))
+	if count := len(server.receivedRequests()); count != 2 {
+		t.Errorf("the web server was asked %d times, want 2", count)
 	}
 	if repository.Client.CheckRedirect != nil {
 		t.Error("FetchList() changed the client of its caller")
@@ -481,7 +495,7 @@ func TestTheBodyOfEveryAnswerIsClosed(t *testing.T) {
 	repository.Client = &http.Client{Transport: bodies}
 
 	_, err := repository.FetchList(t.Context(), 10, january(2))
-	server.handlers["/packages/"+catalog.TimestampPath] = http.NotFound
+	server.handleFunc(catalog.TimestampPath, http.NotFound)
 	_, notFoundErr := repository.FetchList(t.Context(), 10, january(2))
 
 	if err != nil || notFoundErr == nil {
@@ -508,7 +522,7 @@ func TestAnAnswerThatIsNoFileIsRejected(t *testing.T) {
 
 			server := newWebServer(t)
 			server.publish(t, signList(t, newList(), listKey))
-			server.handlers["/packages/"+catalog.ListPath(20)] = tc.handler
+			server.handleFunc(catalog.ListPath(20), tc.handler)
 
 			_, err := server.newRepository(t).FetchList(t.Context(), 10, january(2))
 

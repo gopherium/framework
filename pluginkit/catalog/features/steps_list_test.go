@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,10 +53,11 @@ type repositoryWorld struct {
 	isListEndless bool
 	// maxListSize is the most bytes of a list the program accepts.
 	maxListSize int64
-	// requests are what the web server was asked for.
-	requests   []*http.Request
-	newestList *catalog.List
-	err        error
+	newestList  *catalog.List
+	err         error
+	mu          sync.Mutex
+	// requests are what the web server was asked for, guarded by mu.
+	requests []*http.Request
 }
 
 // newRepositoryWorld returns the world of one scenario, whose web server is gone after t.
@@ -120,6 +122,20 @@ func (w *repositoryWorld) signFiles() (map[string][]byte, error) {
 	return files, nil
 }
 
+// addRequest keeps r as the last request the web server has received.
+func (w *repositoryWorld) addRequest(r *http.Request) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.requests = append(w.requests, r)
+}
+
+// receivedRequests returns the requests the web server has received so far.
+func (w *repositoryWorld) receivedRequests() []*http.Request {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.requests)
+}
+
 // startServer returns the address of a web server with the files of the repository.
 func (w *repositoryWorld) startServer() (*url.URL, error) {
 	files, err := w.signFiles()
@@ -127,7 +143,7 @@ func (w *repositoryWorld) startServer() (*url.URL, error) {
 		return nil, err
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		w.requests = append(w.requests, r)
+		w.addRequest(r)
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		_, writeErr := rw.Write(files[path])
 		for w.isListEndless && path != catalog.TimestampPath && writeErr == nil {
@@ -180,7 +196,7 @@ func pathOf(name string) string {
 // checkRequests checks that the web server was asked for the files called names in that order and for nothing else.
 func (w *repositoryWorld) checkRequests(names ...string) error {
 	var got, want []string
-	for _, request := range w.requests {
+	for _, request := range w.receivedRequests() {
 		got = append(got, request.RequestURI)
 	}
 	for _, name := range names {
@@ -194,7 +210,7 @@ func (w *repositoryWorld) checkRequests(names ...string) error {
 
 // checkHeaders checks that each request has the headers called names, in that order, and no other.
 func (w *repositoryWorld) checkHeaders(names ...string) error {
-	for _, request := range w.requests {
+	for _, request := range w.receivedRequests() {
 		if got := slices.Sorted(maps.Keys(request.Header)); !slices.Equal(got, names) {
 			return fmt.Errorf("the request for %s has the headers %q, want %q", request.RequestURI, got, names)
 		}
