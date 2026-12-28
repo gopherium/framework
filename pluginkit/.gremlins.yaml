@@ -2,6 +2,7 @@ unleash:
   workers: 3
   output-statuses: lct
   exclude-files:
+    - '^catalog/'
     - '^graphwire/'
     - '^link/'
 mutants:

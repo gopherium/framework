@@ -5,6 +5,7 @@ on:
     paths:
       - "pluginkit/**.go"
       - "pluginkit/.gremlins.yaml"
+      - "!pluginkit/catalog/**"
       - "!pluginkit/graphwire/**"
       - "!pluginkit/link/**"
       - ".github/workflows/mutation.yml"
@@ -39,7 +40,7 @@ jobs:
           cache-dependency-path: pluginkit/go.mod
       - id: changed
         run: |
-          changed="$(git diff --merge-base --name-only --diff-filter=d "$BASE" -- . ':(exclude)graphwire' ':(exclude)link' | awk '/\.go$/ && !/_test\.go$/')"
+          changed="$(git diff --merge-base --name-only --diff-filter=d "$BASE" -- . ':(exclude)catalog' ':(exclude)graphwire' ':(exclude)link' | awk '/\.go$/ && !/_test\.go$/')"
           if [ -z "$changed" ]; then
             echo "No Go source changed under pluginkit, so there is nothing to mutate."
             echo "run=false" >> "$GITHUB_OUTPUT"

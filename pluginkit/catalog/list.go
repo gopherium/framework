@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package catalog reads and signs the list of compiled plugins a repository offers.
+package catalog
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// ErrStoreNotListed reports a program whose store the list does not name.
+var ErrStoreNotListed = errors.New("catalog: the list has no store for this program")
+
+// ErrPluginNotListed reports a plugin the list does not name.
+var ErrPluginNotListed = errors.New("catalog: the list has no such plugin")
+
+// ErrPluginClosed reports a plugin that nobody can install any more.
+var ErrPluginClosed = errors.New("catalog: the plugin was closed")
+
+// ErrNoFittingVersion reports a plugin with no build for the store of a program.
+var ErrNoFittingVersion = errors.New("catalog: no version of the plugin fits this program")
+
+// List is what a repository offers: the stores of a program and the plugins compiled against them.
+type List struct {
+	// Serial is higher in every newer list.
+	Serial  int64     `json:"serial"`
+	Expires time.Time `json:"expires"`
+	Stores  []Store   `json:"stores"`
+	Plugins []Plugin  `json:"plugins"`
+}
+
+// Store is where to download the store of one version of a program for one platform.
+type Store struct {
+	Version string `json:"version"`
+	// Platform is what the program runs on, such as linux/amd64.
+	Platform string `json:"platform"`
+	// Checksum is the SHA-256 in hex of store.json, the list of the store's files.
+	Checksum string  `json:"checksum"`
+	Archive  Archive `json:"archive"`
+}
+
+// Plugin is one plugin of a repository.
+type Plugin struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// ClosedReason is why nobody can install the plugin any more, and is empty while they can.
+	ClosedReason string `json:"closed_reason"`
+	// Versions has the newest version first.
+	Versions []PluginVersion `json:"versions"`
+}
+
+// PluginVersion is one version of a plugin, with a build for every store it fits.
+type PluginVersion struct {
+	Version string  `json:"version"`
+	Builds  []Build `json:"builds"`
+}
+
+// Build is where to download one version of a plugin compiled against one store.
+type Build struct {
+	StoreChecksum string `json:"store_checksum"`
+	// Checksum is the SHA-256 in hex of compiled-plugin.json, the list of the plugin's files.
+	Checksum string  `json:"checksum"`
+	Archive  Archive `json:"archive"`
+}
+
+// Archive is a packed folder to download, with its size in bytes before and after unpacking.
+type Archive struct {
+	URL          string `json:"url"`
+	Size         int64  `json:"size"`
+	UnpackedSize int64  `json:"unpacked_size"`
+	// Checksum is the SHA-256 in hex of the packed file.
+	Checksum string `json:"checksum"`
+}
+
+// Store returns the store of version of the program for platform, such as linux/amd64.
+func (l *List) Store(version, platform string) (Store, error) {
+	index := slices.IndexFunc(l.Stores, func(store Store) bool {
+		return store.Version == version && store.Platform == platform
+	})
+	if index < 0 {
+		return Store{}, fmt.Errorf("%w: %s on %s", ErrStoreNotListed, version, platform)
+	}
+	return l.Stores[index], nil
+}
+
+// NewestBuild returns the newest version of the plugin id that fits the store of storeChecksum, with its build.
+func (l *List) NewestBuild(id, storeChecksum string) (version string, build Build, err error) {
+	index := slices.IndexFunc(l.Plugins, func(plugin Plugin) bool { return plugin.ID == id })
+	if index < 0 {
+		return "", Build{}, fmt.Errorf("%w: %s", ErrPluginNotListed, id)
+	}
+	plugin := l.Plugins[index]
+	if plugin.ClosedReason != "" {
+		return "", Build{}, fmt.Errorf("%w: %s: %s", ErrPluginClosed, id, plugin.ClosedReason)
+	}
+	for _, candidate := range plugin.Versions {
+		index := slices.IndexFunc(candidate.Builds, func(build Build) bool { return build.StoreChecksum == storeChecksum })
+		if index >= 0 {
+			return candidate.Version, candidate.Builds[index], nil
+		}
+	}
+	return "", Build{}, fmt.Errorf("%w: %s has no build for the store %.12s", ErrNoFittingVersion, id, storeChecksum)
+}

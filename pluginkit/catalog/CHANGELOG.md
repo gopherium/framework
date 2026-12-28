@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to the `catalog` module are documented in this file.
+The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the module
+follows [Semantic Versioning](https://semver.org/). While at v0.x, minor
+releases may contain breaking changes.
+
+Releases of this module are tagged `pluginkit/catalog/vX.Y.Z`.
+
+## [Unreleased]
+
+### Added
+
+- `Repository.FetchList` reads the newest list of a repository, and rejects one that is unsigned, changed, expired, too large or older than the last one.
+- `List.Store` and `List.NewestBuild` find the store of a program and the newest version of a plugin that fits it, or say why there is none.
+- `SignList` and `SignTimestamp` make the two signed files of a repository.
+- The package `signature` signs and checks files in FAIR's wire format, with Ed25519 and P-256 keys written as Multikeys.
