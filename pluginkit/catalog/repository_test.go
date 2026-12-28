@@ -423,14 +423,27 @@ func TestAnErrorHasNoTextOfTheServer(t *testing.T) {
 func TestAnErrorHidesThePasswordOfTheAddress(t *testing.T) {
 	t.Parallel()
 
-	repository := newWebServer(t).newRepository(t)
-	repository.Address.User = url.UserPassword("maria", "password-of-maria")
+	for _, tc := range []struct {
+		name, host, want string
+	}{
+		{"without the file", newWebServer(t).Listener.Addr().String(), "the web server answered"},
+		{"without a web server", "127.0.0.1:0", "dial tcp 127.0.0.1:0"},
+		{"that is no address", "exa mple.com", "invalid URL escape"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	_, err := repository.FetchList(t.Context(), 10, january(2))
+			repository := newWebServer(t).newRepository(t)
+			repository.Address.User = url.UserPassword("maria", "password-of-maria")
+			repository.Address.Host = tc.host
 
-	checkErrorNames(t, err, "https://maria:xxxxx@", "/packages/v1/timestamp.txt")
-	if strings.Contains(fmt.Sprint(err), "password-of-maria") {
-		t.Errorf("the error is %q, want no password in it", err)
+			_, err := repository.FetchList(t.Context(), 10, january(2))
+
+			checkErrorNames(t, err, "https://maria:xxxxx@", "/packages/v1/timestamp.txt: "+tc.want)
+			if strings.Contains(fmt.Sprint(err), "password-of-maria") {
+				t.Errorf("the error is %q, want no password in it", err)
+			}
+		})
 	}
 }
 

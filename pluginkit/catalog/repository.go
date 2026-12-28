@@ -92,9 +92,17 @@ func (r Repository) fetch(ctx context.Context, path string, maxSize int64, readF
 		err = readFile(file)
 	}
 	if err != nil {
-		return fmt.Errorf("catalog: %s: %w", address.Redacted(), err)
+		return fmt.Errorf("catalog: %s: %w", address.Redacted(), errorCause(err))
 	}
 	return nil
+}
+
+// errorCause returns the error an *url.Error wraps, without its address and password, and any other err as it is.
+func errorCause(err error) error {
+	if urlErr, isURLError := errors.AsType[*url.Error](err); isURLError {
+		return urlErr.Err
+	}
+	return err
 }
 
 // download returns the file at address, rejecting one of more than maxSize bytes.
