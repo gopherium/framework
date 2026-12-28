@@ -452,9 +452,11 @@ func TestNoCookieIsSentOrKept(t *testing.T) {
 	t.Parallel()
 
 	server := newWebServer(t)
-	server.publish(t, signList(t, newList(), listKey))
+	listFile := signList(t, newList(), listKey)
+	server.publish(t, listFile)
 	server.handleFunc(catalog.ListPath(20), func(w http.ResponseWriter, _ *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "visitor", Value: "1"})
+		_, _ = w.Write(listFile)
 	})
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -465,7 +467,9 @@ func TestNoCookieIsSentOrKept(t *testing.T) {
 	cookies := []*http.Cookie{{Name: "session", Value: "1"}}
 	jar.SetCookies(repository.Address, cookies)
 
-	_, _ = repository.FetchList(t.Context(), 10, january(2))
+	if _, err := repository.FetchList(t.Context(), 10, january(2)); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, request := range server.receivedRequests() {
 		if got := request.Cookies(); len(got) != 0 {
