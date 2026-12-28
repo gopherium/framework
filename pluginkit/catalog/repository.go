@@ -22,7 +22,7 @@ var ErrOlderList = errors.New("it names an older list than this program has read
 // Repository is a web address that offers compiled plugins, and what a program trusts of it. It needs every field.
 type Repository struct {
 	Address *url.URL
-	// Client asks for the files without following a redirect, and waits for ever when it has no Timeout.
+	// Client asks for the files, sending no cookie and following no redirect, and waits for ever without a Timeout.
 	Client *http.Client
 	// TimestampKeys can sign the timestamp file, and ListKeys can sign a list.
 	TimestampKeys, ListKeys []ed25519.PublicKey
@@ -112,6 +112,7 @@ func (r Repository) download(ctx context.Context, address string, maxSize int64)
 		return nil, err
 	}
 	client := *r.Client
+	client.Jar = nil
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := client.Do(request)
 	if err != nil {

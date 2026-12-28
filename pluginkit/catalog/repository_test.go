@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
@@ -444,6 +445,38 @@ func TestAnErrorHidesThePasswordOfTheAddress(t *testing.T) {
 				t.Errorf("the error is %q, want no password in it", err)
 			}
 		})
+	}
+}
+
+func TestNoCookieIsSentOrKept(t *testing.T) {
+	t.Parallel()
+
+	server := newWebServer(t)
+	server.publish(t, signList(t, newList(), listKey))
+	server.handleFunc(catalog.ListPath(20), func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "visitor", Value: "1"})
+	})
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository := server.newRepository(t)
+	repository.Client.Jar = jar
+	cookies := []*http.Cookie{{Name: "session", Value: "1"}}
+	jar.SetCookies(repository.Address, cookies)
+
+	_, _ = repository.FetchList(t.Context(), 10, january(2))
+
+	for _, request := range server.receivedRequests() {
+		if got := request.Cookies(); len(got) != 0 {
+			t.Errorf("the request for %s has the cookies %v, want none", request.RequestURI, got)
+		}
+	}
+	if got := jar.Cookies(repository.Address.JoinPath(catalog.ListPath(20))); !reflect.DeepEqual(got, cookies) {
+		t.Errorf("the program has the cookies %v, want %v", got, cookies)
+	}
+	if repository.Client.Jar != jar {
+		t.Error("FetchList() changed the client of its caller")
 	}
 }
 
