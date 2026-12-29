@@ -210,10 +210,10 @@ func (l limits) judge(n int64, overflowed bool, value string, show func(int64) s
 	switch {
 	case l.lowest > 0 && n < l.lowest:
 		return complaint("must stand at or above "+show(l.lowest), value)
-	case n < 0 && l.allowZero:
-		return complaint("must not be negative", value)
 	case n <= 0 && !l.allowZero:
 		return complaint("must stand above zero", value)
+	case n < 0:
+		return complaint("must not be negative", value)
 	case n > l.highest || overflowed:
 		return complaint("must stand at or below "+show(l.highest), value)
 	}
