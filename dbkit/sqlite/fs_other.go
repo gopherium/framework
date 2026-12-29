@@ -25,3 +25,6 @@ func snapshotSystem(string) (string, error) {
 func freeSpace(string) (int64, error) {
 	return 0, fmt.Errorf("dbkit: Snapshot reads the free space on linux and darwin only, and refuses %s", runtime.GOOS)
 }
+
+// writable reports whether this process can write to the file or folder at path.
+func writable(string) bool { return true }

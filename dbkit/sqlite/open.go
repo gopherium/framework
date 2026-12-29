@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -217,6 +218,9 @@ func (e *missingFileError) Unwrap() error {
 // databaseHeader is the text every SQLite database file starts with.
 const databaseHeader = "SQLite format 3\x00"
 
+// databaseHeaderSize is the size in bytes of the header that starts a database file.
+const databaseHeaderSize = 100
+
 // checkFile returns the error for a database file SQLite cannot use, or for one missing without create.
 func checkFile(path string, create bool) error {
 	info, err := os.Stat(path)
@@ -237,39 +241,62 @@ func checkUsable(path string, info fs.FileInfo) error {
 	if info.IsDir() {
 		return fmt.Errorf("dbkit: the database path %s is a folder, not a database file", path)
 	}
-	if info.Size() > 0 {
-		if err := checkHeader(path); err != nil {
-			return err
-		}
+	if err := checkHeader(path, info.Size()); err != nil {
+		return err
 	}
-	if info.Mode().Perm()&0o222 == 0 {
+	if info.Mode().Perm()&0o222 == 0 || !writable(path) {
 		return fmt.Errorf("dbkit: the database file %s is read only", path)
 	}
 	return checkFolderReadOnly(path)
 }
 
 // checkHeader returns the error for a file whose first bytes are not the header of a database file.
-func checkHeader(path string) error {
+func checkHeader(path string, size int64) error {
+	if size == 0 {
+		return nil
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("dbkit: check the database file: %w", err)
 	}
 	defer func() { _ = file.Close() }()
-	head := make([]byte, len(databaseHeader))
-	if _, err := io.ReadFull(file, head); err != nil || string(head) != databaseHeader {
+	head := make([]byte, databaseHeaderSize)
+	read, err := io.ReadFull(file, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("dbkit: check the database file: %w", err)
+	}
+	head = head[:read]
+	switch {
+	case size == 1 && head[0] == 0:
+		return nil // the placeholder SQLite leaves on a file system that cannot hold an empty file
+	case size < databaseHeaderSize, string(head[:len(databaseHeader)]) != databaseHeader, !validPageSize(head):
 		return fmt.Errorf("dbkit: the database path %s is not a database file", path)
 	}
 	return nil
 }
 
+// validPageSize reports whether the page size the header names is one SQLite writes.
+func validPageSize(head []byte) bool {
+	size := int(binary.BigEndian.Uint16(head[16:18]))
+	if size == 1 {
+		size = 65536
+	}
+	return size >= 512 && size <= 65536 && size&(size-1) == 0
+}
+
 // checkFolderReadOnly returns the error for a database file whose folder is read only.
 func checkFolderReadOnly(path string) error {
 	folder := filepath.Dir(path)
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		folder = filepath.Dir(resolved)
+	} else if resolved, err := filepath.EvalSymlinks(folder); err == nil {
+		folder = resolved
+	}
 	info, err := os.Stat(folder)
 	if err != nil {
 		return fmt.Errorf("dbkit: check the database file: %w", err)
 	}
-	if info.Mode().Perm()&0o222 == 0 {
+	if info.Mode().Perm()&0o222 == 0 || !writable(folder) {
 		return fmt.Errorf("dbkit: the folder %s of the database file %s is read only", folder, path)
 	}
 	return nil

@@ -82,3 +82,8 @@ func freeSpace(path string) (int64, error) {
 	}
 	return blockBytes(st.Bavail, size), nil
 }
+
+// writable reports whether this process can write to the file or folder at path.
+func writable(path string) bool {
+	return unix.Access(path, unix.W_OK) == nil
+}
