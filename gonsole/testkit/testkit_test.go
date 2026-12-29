@@ -220,26 +220,13 @@ func TestWaitForListeningReturnsOnceTheServerListensAndDrainsTheRest(t *testing.
 	t.Parallel()
 
 	cases := []struct {
-		name string
-		log  string
-		want string
+		name    string
+		log     string
+		address string
 	}{
 		{"a text log", "level=INFO msg=starting\nlevel=INFO msg=listening addr=127.0.0.1:8080\n", "127.0.0.1:8080"},
-		{"a JSON log", `{"msg":"starting"}` + "\n" + `{"addr":"[::1]:9999","msg":"listening"}` + "\n", "[::1]:9999"},
-		{"truncated JSON", `{"msg":"listening","addr":":0"` + "\nmsg=listening addr=:8417\n", ":8417"},
-		{"an earlier mention", "msg=\"not listening\" addr=:0\nmsg=listening addr=:8411\n", ":8411"},
-		{"a quoted example", "msg=starting detail=\"got msg=listening addr=:0 here\"\nmsg=listening addr=:8414\n", ":8414"},
-		{"a quoted field", "msg=listening note=\"old addr=:0 here\" addr=:8415\n", ":8415"},
-		{"malformed lines", "starting\nmsg=listening addr=\"truncated\naddr=:8416 msg=listening\n", ":8416"},
-		{"malformed address", "msg=listening addr=\":0\"extra\nmsg=listening addr=:8421\n", ":8421"},
-		{"a missing address", "{\"msg\":\"listening\"}\nmsg=listening addr=:8412\n", ":8412"},
-		{"extra fields", "msg=listening service=demo addr=:8413 pid=1\n", ":8413"},
-		{"a configured address", "msg=listening addr=:0 addr=:8418\n", ":8418"},
-		{"a quoted key", `msg=listening "build=tag"="release one" addr=:8419` + "\n", ":8419"},
-		{"duplicate JSON keys", `{"msg":"listening","addr":":0","addr":":8420"}` + "\n", ":8420"},
-		{"array metadata", `{"msg":"listening","addr":":8422","peers":[{"addr":":0"}]}` + "\n", ":8422"},
-		{"contextual message", "msg=starting msg=listening addr=:0\nmsg=listening addr=:8423\n", ":8423"},
-		{"a quoted socket", "msg=listening addr=\"/tmp/demo app.sock\" pid=1\n", "/tmp/demo app.sock"},
+		{"a JSON log", `{"level":"INFO","msg":"starting"}` + "\n" +
+			`{"level":"INFO","msg":"listening","addr":"[::1]:8080"}` + "\n", "[::1]:8080"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -247,13 +234,10 @@ func TestWaitForListeningReturnsOnceTheServerListensAndDrainsTheRest(t *testing.
 
 			read, write := io.Pipe()
 			defer func() { _ = write.Close() }()
-			// A missed listening line would otherwise leave the scanner waiting forever.
-			timeout := time.AfterFunc(5*time.Second, func() { _ = write.Close() })
-			defer timeout.Stop()
 			go func() { _, _ = io.WriteString(write, tc.log) }()
 
-			if got := testkit.WaitForListening(t, read); got != tc.want {
-				t.Errorf("WaitForListening() = %q, want %q", got, tc.want)
+			if address := testkit.WaitForListening(t, read); address != tc.address {
+				t.Errorf("WaitForListening() = %q, want %q", address, tc.address)
 			}
 
 			written := make(chan error, 1)
@@ -273,57 +257,117 @@ func TestWaitForListeningReturnsOnceTheServerListensAndDrainsTheRest(t *testing.
 	}
 }
 
+func TestWaitForListeningSkipsEveryOtherLine(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		line string
+	}{
+		{"an empty line", ""},
+		{"no record", "starting"},
+		{"another message in text", `level=INFO msg="not listening" addr=:0`},
+		{"another message in JSON", `{"level":"INFO","msg":"not listening","addr":":0"}`},
+		{"a second message in text", `level=INFO msg="my \"app\"" msg=listening addr=:0`},
+		{"a second message in JSON", `{"level":"INFO","msg":"my \"app\"","msg":"listening","addr":":0"}`},
+		{"a quoted record in text", `level=INFO msg=starting note="got msg=listening addr=:0"`},
+		{"a quoted record in JSON", `{"level":"INFO","msg":"starting","note":"{\"msg\":\"listening\",\"addr\":\":0\"}"}`},
+		{"no address in text", "level=INFO msg=listening"},
+		{"no address in JSON", `{"level":"INFO","msg":"listening"}`},
+		{"half a record in text", `level=INFO msg=listening addr="/tmp/my`},
+		{"half a record in JSON", `{"level":"INFO","msg":"listening","addr":":0"`},
+		{"another key that ends in addr", "level=INFO msg=listening metrics_addr=:0"},
+		{"an empty address in text", `level=INFO msg=listening addr=""`},
+		{"an empty address in JSON", `{"level":"INFO","msg":"listening","addr":""}`},
+		{"no address before another attribute", "level=INFO msg=listening addr= pid=1"},
+		{"text after a quoted address", `level=INFO msg=listening addr=":0"extra`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			stderr := strings.NewReader(tc.line + "\nlevel=INFO msg=listening addr=127.0.0.1:8080\n")
+
+			if address := testkit.WaitForListening(t, stderr); address != "127.0.0.1:8080" {
+				t.Errorf("WaitForListening() = %q, want the address of the next line", address)
+			}
+		})
+	}
+}
+
 func TestWaitForListeningWithLoggerAttributes(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		format  string
-		grouped bool
-	}{{"text", false}, {"json", false}, {"text", true}, {"json", true}} {
-		t.Run(fmt.Sprintf("%s/grouped=%t", tc.format, tc.grouped), func(t *testing.T) {
-			var log strings.Builder
-			var handler slog.Handler = slog.NewTextHandler(&log, nil)
-			if tc.format == "json" {
-				handler = slog.NewJSONHandler(&log, nil)
-			}
-			logger := slog.New(handler).With("msg", "context", "addr", 0)
-			if tc.grouped {
-				logger = logger.WithGroup("server").WithGroup("http")
-			}
-			logger.Info("listening", "addr", "127.0.0.1:8410")
-			if got := testkit.WaitForListening(t, strings.NewReader(log.String())); got != "127.0.0.1:8410" {
-				t.Errorf("got %q for %s", got, log.String())
-			}
-		})
+	handlers := map[string]func(io.Writer) slog.Handler{
+		"text": func(w io.Writer) slog.Handler { return slog.NewTextHandler(w, nil) },
+		"JSON": func(w io.Writer) slog.Handler { return slog.NewJSONHandler(w, nil) },
+	}
+	cases := []struct {
+		name           string
+		withAttributes func(*slog.Logger) *slog.Logger
+	}{
+		{"another message and other addresses", func(l *slog.Logger) *slog.Logger {
+			return l.With("msg", "context", "addr", 0, "addr", ":0")
+		}},
+		{"quoted keys and values", func(l *slog.Logger) *slog.Logger {
+			return l.With("build=tag", "release one", "owner", "", "note", "msg=listening addr=:0 pid=1")
+		}},
+		{"a list of addresses", func(l *slog.Logger) *slog.Logger {
+			return l.With("peers", []map[string]string{{"addr": ":0"}})
+		}},
+		{"groups", func(l *slog.Logger) *slog.Logger { return l.WithGroup("server").WithGroup("http") }},
+	}
+	for format, newHandler := range handlers {
+		for _, tc := range cases {
+			t.Run(tc.name+" in "+format, func(t *testing.T) {
+				t.Parallel()
+
+				for _, want := range []string{"127.0.0.1:8080", "[::1]:8080", `/tmp/my "app".sock`} {
+					var log, longerLog strings.Builder
+					tc.withAttributes(slog.New(newHandler(&log))).Info("listening", "addr", want)
+					tc.withAttributes(slog.New(newHandler(&longerLog))).
+						Info("listening", "addr", want, "build tag", 1, "peer-addr", ":0", "note", "old] addr=:0 pid=1",
+							"tags", []string{"a", "b"}, "peers", []map[string]string{{"addr": ":0", "name": "a"}})
+
+					for _, stderr := range []string{log.String(), longerLog.String()} {
+						if address := testkit.WaitForListening(t, strings.NewReader(stderr)); address != want {
+							t.Errorf("WaitForListening() = %q, want %q from %s", address, want, stderr)
+						}
+					}
+				}
+			})
+		}
 	}
 }
 
 func TestWaitForListeningReturnsThePortTheServerBound(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	p := exampleapp.Program(testkit.Getenv(map[string]string{
+		"MYAPP_ADDR": "127.0.0.1:0", "MYAPP_DATABASE_URL": databaseAddress,
+	}))
 	read, write := io.Pipe()
-	defer func() { _ = read.Close() }()
-	timeouts := gonsole.Timeouts{Grace: time.Second, CancelGrace: time.Second, StopGrace: time.Second}
-	server := gonsole.NewServer("127.0.0.1:0", http.NotFoundHandler(), timeouts)
-	logger := slog.New(slog.NewTextHandler(write, nil)).With("addr", server.Addr, "build=tag", "release one")
-	done := make(chan error, 1)
+	exitCode := make(chan int, 1)
 	go func() {
 		defer func() { _ = write.Close() }()
-		done <- gonsole.Serve(ctx, server, timeouts, nil, logger)
+		exitCode <- p.Run(ctx, []string{"serve"}, strings.NewReader(""), io.Discard, write)
 	}()
 
 	address := testkit.WaitForListening(t, read)
-	conn, err := new(net.Dialer).DialContext(ctx, "tcp", address)
+
+	response, err := http.Get("http://" + address + "/")
 	if err != nil {
-		t.Errorf("dialing the reported address %q: %v", address, err)
-	} else {
-		_ = conn.Close()
+		t.Fatalf("GET %s: %v, want the server that logged the address", address, err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if body, err := io.ReadAll(response.Body); err != nil || string(body) != "quarterly\nyearly\n" {
+		t.Errorf("GET %s = %q, %v, want the reports of the example program", address, body, err)
 	}
 	cancel()
-	if err := <-done; err != nil {
-		t.Errorf("Serve() = %v, want nil", err)
+	if code := <-exitCode; code != gonsole.ExitDone {
+		t.Errorf("exit code = %d, want %d", code, gonsole.ExitDone)
 	}
 }
 
