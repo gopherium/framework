@@ -320,6 +320,7 @@ func TestWaitForListeningWithLoggerAttributes(t *testing.T) {
 			return l.With("peers", []map[string]string{{"addr": ":0"}})
 		}},
 		{"groups", func(l *slog.Logger) *slog.Logger { return l.WithGroup("server").WithGroup("http") }},
+		{"a quoted group", func(l *slog.Logger) *slog.Logger { return l.WithGroup(`my "http" server`) }},
 	}
 	for format, newHandler := range handlers {
 		for _, tc := range cases {
@@ -330,7 +331,7 @@ func TestWaitForListeningWithLoggerAttributes(t *testing.T) {
 					var log, longerLog strings.Builder
 					tc.withAttributes(slog.New(newHandler(&log))).Info("listening", "addr", want)
 					tc.withAttributes(slog.New(newHandler(&longerLog))).
-						Info("listening", "addr", want, "build tag", 1, "peer-addr", ":0", "note", "old] addr=:0 pid=1",
+						Info("listening", "addr", want, "peer addr", ":0", "peer-addr", ":0", "note", "old] addr=:0 pid=1",
 							"tags", []string{"a", "b"}, "peers", []map[string]string{{"addr": ":0", "name": "a"}})
 
 					for _, stderr := range []string{log.String(), longerLog.String()} {

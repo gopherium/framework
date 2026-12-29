@@ -88,7 +88,7 @@ const textAttributes = `(?: +(?:` + quotedText + `|[^ ="]+)=(?:` + quotedText + 
 // textRecordPattern matches a line of slog's text or default handler, capturing its message and the address it names.
 var textRecordPattern = regexp.MustCompile(
 	`(?:msg=|(?:^| )(?:DEBUG|INFO|WARN|ERROR)[-+\d]* )(.*?)` + textAttributes +
-		` +(?:[^ ="]+\.)?addr=(` + quotedText + `|[^ "]+)` + textAttributes + `$`)
+		` +(?:(?:[^ ="]+\.)?addr|"(?:[^"\\]|\\.)*\.addr")=(` + quotedText + `|[^ "]+)` + textAttributes + `$`)
 
 // jsonRecordPattern matches a line of slog's JSON handler, capturing its message and the address it names.
 var jsonRecordPattern = regexp.MustCompile(
