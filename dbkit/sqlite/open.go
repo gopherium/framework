@@ -44,7 +44,8 @@ var (
 )
 
 // Open returns a handle on the SQLite file of address with every connection rule on, and connects to nothing.
-// If the database file is missing and opts.Create is false, the error wraps [fs.ErrNotExist].
+// When Open refuses to create a missing database file because opts.Create is false,
+// the error wraps [fs.ErrNotExist]. Earlier checks, such as the file system check, can fail first.
 // If the database path itself is a symbolic link to a missing file, Open returns a separate error
 // that does not wrap [fs.ErrNotExist], regardless of opts.Create.
 func Open(address string, opts Options) (*sql.DB, error) {
