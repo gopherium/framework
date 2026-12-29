@@ -24,6 +24,9 @@ var (
 	// errLifetime refuses an address that sets pool_max_conn_lifetime to zero or less.
 	errLifetime = fmt.Errorf("%w: the address sets pool_max_conn_lifetime to zero or less, "+
 		"give it a positive duration", dbkit.ErrAddress)
+	// errIdleTime refuses an address that sets pool_max_conn_idle_time to zero or less.
+	errIdleTime = fmt.Errorf("%w: the address sets pool_max_conn_idle_time to zero or less, "+
+		"give it a positive duration", dbkit.ErrAddress)
 	// errJitter refuses an address that sets pool_max_conn_lifetime_jitter below zero.
 	errJitter = fmt.Errorf("%w: the address sets pool_max_conn_lifetime_jitter below zero, "+
 		"give it zero or a positive duration", dbkit.ErrAddress)
@@ -38,10 +41,22 @@ var poolKeys = []string{"pool_max_conns", "pool_min_conns", "pool_min_idle_conns
 // pingTimeoutKey is the pool setting pgx 5.10 sends to the server as a runtime parameter.
 const pingTimeoutKey = "pool_ping_timeout"
 
-// errPoolKey returns the error for an address that sets the pool setting key.
-func errPoolKey(key string) error {
-	return fmt.Errorf("%w: the address sets %s, Options.MaxConns sets the cap and the pool opens no idle connection",
-		dbkit.ErrAddress, key)
+// PoolSizeSettingError reports a pool size setting that Open refuses in an address.
+// Use errors.As to read the key and give advice specific to the application.
+type PoolSizeSettingError struct {
+	// Key is pool_max_conns, pool_min_conns or pool_min_idle_conns.
+	Key string
+}
+
+// Error names the refused setting and explains how Open sizes the pool.
+func (e *PoolSizeSettingError) Error() string {
+	return fmt.Sprintf("%v: the address sets %s, Options.MaxConns sets the cap and the pool opens no idle connection",
+		dbkit.ErrAddress, e.Key)
+}
+
+// Unwrap returns dbkit.ErrAddress.
+func (e *PoolSizeSettingError) Unwrap() error {
+	return dbkit.ErrAddress
 }
 
 // Options configures one PostgreSQL pool. MaxConns is required.
@@ -70,6 +85,7 @@ type Handle struct {
 }
 
 // Open returns a handle on the PostgreSQL database of address, capped at opts.MaxConns, and connects to nothing.
+// If the address sets a pool size, Open returns a *[PoolSizeSettingError] naming the setting.
 func Open(address string, opts Options) (*Handle, error) {
 	if err := opts.check(); err != nil {
 		return nil, err
@@ -111,7 +127,7 @@ func poolConfig(address string) (*pgxpool.Config, error) {
 func checkPoolKeys(params map[string]string) error {
 	for _, key := range poolKeys {
 		if _, set := params[key]; set {
-			return errPoolKey(key)
+			return &PoolSizeSettingError{Key: key}
 		}
 	}
 	if _, set := params[pingTimeoutKey]; set {
@@ -127,6 +143,8 @@ func checkDurations(config *pgxpool.Config) error {
 		return errHealthCheck
 	case config.MaxConnLifetime <= 0:
 		return errLifetime
+	case config.MaxConnIdleTime <= 0:
+		return errIdleTime
 	case config.MaxConnLifetimeJitter < 0:
 		return errJitter
 	}
