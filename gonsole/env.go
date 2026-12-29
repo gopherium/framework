@@ -103,6 +103,7 @@ func wholeText(n int64) string {
 
 // limits are the values a Count, Counts or Duration setting accepts.
 type limits struct {
+	lowest    int64
 	highest   int64
 	allowZero bool
 	wholeMs   bool
@@ -112,6 +113,12 @@ type limits struct {
 
 // Bound narrows what a Count, Counts or Duration setting accepts, each reader ignoring a bound made for another.
 type Bound func(*limits)
+
+// AtLeast refuses a value below lowest, in nanoseconds for a Duration.
+// A positive floor rules out zero even with AllowZero. A nonpositive floor leaves the default in place.
+func AtLeast(lowest int64) Bound {
+	return func(l *limits) { l.lowest = max(l.lowest, lowest) }
+}
 
 // AtMost refuses a value above highest.
 func AtMost(highest int64) Bound {
@@ -201,6 +208,8 @@ func (l limits) span() string {
 // judge refuses a value n that falls outside l or that overflowed past the ceiling.
 func (l limits) judge(n int64, overflowed bool, value string, show func(int64) string) error {
 	switch {
+	case l.lowest > 0 && n < l.lowest:
+		return complaint("must stand at or above "+show(l.lowest), value)
 	case n < 0 && l.allowZero:
 		return complaint("must not be negative", value)
 	case n <= 0 && !l.allowZero:
