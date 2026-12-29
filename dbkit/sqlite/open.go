@@ -44,6 +44,7 @@ var (
 )
 
 // Open returns a handle on the SQLite file of address with every connection rule on, and connects to nothing.
+// If the file is missing and opts.Create is false, the error wraps [fs.ErrNotExist].
 func Open(address string, opts Options) (*sql.DB, error) {
 	if err := opts.check(); err != nil {
 		return nil, err
@@ -198,6 +199,19 @@ func isLink(info fs.FileInfo, lstatErr error) bool {
 	return lstatErr == nil && info.Mode()&fs.ModeSymlink != 0
 }
 
+// missingFileError preserves the guidance about Create while allowing errors.Is checks.
+type missingFileError struct {
+	path string
+}
+
+func (e *missingFileError) Error() string {
+	return fmt.Sprintf("dbkit: the database file %s does not exist, pass Create to make it", e.path)
+}
+
+func (e *missingFileError) Unwrap() error {
+	return fs.ErrNotExist
+}
+
 // checkFile returns the error for a database file that is missing without create, or that cannot be read.
 func checkFile(path string, create bool) error {
 	_, err := os.Stat(path)
@@ -205,7 +219,7 @@ func checkFile(path string, create bool) error {
 	case err == nil, create && errors.Is(err, fs.ErrNotExist):
 		return nil
 	case errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("dbkit: the database file %s does not exist, pass Create to make it", path)
+		return &missingFileError{path: path}
 	default:
 		return fmt.Errorf("dbkit: check the database file: %w", err)
 	}
