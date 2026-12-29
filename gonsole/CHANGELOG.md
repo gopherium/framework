@@ -16,7 +16,7 @@ Releases of this module are tagged `gonsole/vX.Y.Z`.
 
 ### Changed
 
-- `testkit.WaitForListening` returns the address the server bound so tests can start it on port 0.
+- `testkit.WaitForListening` returns the address `Serve` logs, so a test can serve on port 0. It skips a line with any other message.
 - The module needs Go 1.27.5.
 
 ### Fixed
