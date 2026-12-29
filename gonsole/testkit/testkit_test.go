@@ -387,3 +387,20 @@ func TestWaitForListeningFailsWhenTheServerNeverListens(t *testing.T) {
 		t.Errorf("WaitForListening stopped %t, failed %q, want a failure %q", halted, s.failed, want)
 	}
 }
+
+func TestWaitForListeningReadsTheLogOfTheDefaultLogger(t *testing.T) {
+	t.Parallel()
+
+	for _, line := range []string{
+		"INFO listening addr=127.0.0.1:8080",
+		"2026/12/29 12:00:00 INFO listening service=myapp addr=127.0.0.1:8080",
+		"2026/12/29 12:00:00 INFO listening  service=myapp  addr=127.0.0.1:8080",
+	} {
+		stderr := strings.NewReader("INFO starting up msg=listening addr=:0\n" +
+			"INFO listening for metrics addr=:0\n" + line + "\n")
+
+		if address := testkit.WaitForListening(t, stderr); address != "127.0.0.1:8080" {
+			t.Errorf("WaitForListening() = %q, want 127.0.0.1:8080 from %s", address, line)
+		}
+	}
+}

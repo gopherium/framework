@@ -5,11 +5,10 @@ package testkit
 
 import (
 	"bufio"
-	"bytes"
-	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,13 +65,12 @@ func FreeAddr(t testing.TB) string {
 	return address
 }
 
-// WaitForListening returns the address the server logs on stderr when it starts listening.
-// It accepts text and JSON logs and keeps draining stderr after returning.
+// WaitForListening returns the address Serve logs on stderr once it listens, and drains the rest of stderr.
 func WaitForListening(t testing.TB, stderr io.Reader) string {
 	t.Helper()
 	lines := bufio.NewScanner(stderr)
 	for lines.Scan() {
-		if address := listeningAddress(lines.Bytes()); address != "" {
+		if address := listeningAddress(lines.Text()); address != "" {
 			go func() { _, _ = io.Copy(io.Discard, stderr) }()
 			return address
 		}
@@ -81,89 +79,33 @@ func WaitForListening(t testing.TB, stderr io.Reader) string {
 	return ""
 }
 
-type logRecord struct {
-	messageSeen bool
-	listening   bool
-	address     string
-}
+// quotedText matches a quoted string as slog's handlers write it.
+const quotedText = `"(?:[^"\\]|\\.)*"`
 
-// listeningAddress reads the addr field of a listening record written by slog.
-func listeningAddress(line []byte) string {
-	var record logRecord
-	if len(line) > 0 && line[0] == '{' {
-		if !json.Valid(line) {
-			return ""
-		}
-		dec := json.NewDecoder(bytes.NewReader(line))
-		dec.UseNumber()
-		_, _ = dec.Token() // opening brace of a validated object
-		record.readJSON(dec, true)
-	} else {
-		record.readText(line)
+// textAttributes matches any number of attributes as slog's text and default handlers write them.
+const textAttributes = `(?: +(?:` + quotedText + `|[^ ="]+)=(?:` + quotedText + `|[^ "]+))*`
+
+// textRecordPattern matches a line of slog's text or default handler, capturing its message and the address it names.
+var textRecordPattern = regexp.MustCompile(
+	`(?:msg=|(?:^| )INFO )(` + quotedText + `|[^ "]+(?: [^ =]+)*)` + textAttributes +
+		` +(?:[^ ="]+\.)?addr=(` + quotedText + `|[^ "]+)` + textAttributes + `$`)
+
+// jsonRecordPattern matches a line of slog's JSON handler, capturing its message and the address it names.
+var jsonRecordPattern = regexp.MustCompile(
+	`"msg":"(.*?)",.*"addr":(` + quotedText + `)(?:,(?:[^]["]|` + quotedText + `)*(?:\[.*)?)?\}+$`)
+
+// listeningAddress returns the address line names, empty unless its message is listening.
+func listeningAddress(line string) string {
+	pattern := textRecordPattern
+	if strings.HasPrefix(line, "{") {
+		pattern = jsonRecordPattern
 	}
-	if !record.listening {
+	record := pattern.FindStringSubmatch(line)
+	if record == nil || record[1] != "listening" {
 		return ""
 	}
-	return record.address
-}
-
-// The built-in message precedes Logger.With fields. Serve appends the bound
-// address after them, possibly inside a group.
-func (r *logRecord) field(key string, value any) {
-	switch {
-	case key == "msg" && !r.messageSeen:
-		r.messageSeen = true
-		r.listening = value == "listening"
-	case key == "addr" || strings.HasSuffix(key, ".addr"):
-		r.address, _ = value.(string)
+	if unquotedAddress, err := strconv.Unquote(record[2]); err == nil {
+		return unquotedAddress
 	}
-}
-
-// Decode fields in order. A map would lose duplicate keys and their order.
-func (r *logRecord) readJSON(dec *json.Decoder, top bool) {
-	for dec.More() {
-		key, _ := dec.Token()
-		value, _ := dec.Token()
-		switch {
-		case value == json.Delim('{'):
-			r.readJSON(dec, false)
-		case value == json.Delim('['):
-			// Arrays are attribute data, never slog groups.
-			for dec.More() {
-				var ignored json.RawMessage
-				_ = dec.Decode(&ignored)
-			}
-			_, _ = dec.Token()
-		case key == "addr" || (top && key == "msg"):
-			r.field(key.(string), value)
-		}
-	}
-	_, _ = dec.Token() // closing brace
-}
-
-func (r *logRecord) readText(line []byte) {
-	for fields := string(line); fields != ""; {
-		key, tail := textToken(fields, '=')
-		value, rest := textToken(tail, ' ')
-		r.field(key, value)
-		fields = rest
-	}
-}
-
-// Both keys and values in slog text can contain their separator when quoted.
-func textToken(text string, separator byte) (value, rest string) {
-	if !strings.HasPrefix(text, `"`) {
-		value, rest, _ = strings.Cut(text, string(separator))
-		return value, rest
-	}
-	quoted, err := strconv.QuotedPrefix(text)
-	if err != nil {
-		return "", ""
-	}
-	rest = text[len(quoted):]
-	if len(rest) > 0 && rest[0] != separator {
-		return "", ""
-	}
-	value, _ = strconv.Unquote(quoted)
-	return value, strings.TrimPrefix(rest, string(separator))
+	return record[2]
 }
