@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gopherium/framework/gonsole"
@@ -139,6 +140,12 @@ func TestRunCountsArgumentsInPlainEnglish(t *testing.T) {
 		{"two wanted, one given", echo("report:move", "id", "folder"), []string{"a"},
 			"myapp: report:move wants <folder>\n"},
 		{"two wanted, none given", echo("report:move", "id", "folder"), nil, "myapp: report:move wants <id>\n"},
+		{"an optional one, two given", withOptionalArgs(echo("report:send"), "format"), []string{"a", "b"},
+			"myapp: report:send takes at most 1 argument, got 2\n"},
+		{"one wanted and two optional, four given", withOptionalArgs(echo("report:send", "id"), "format", "email"),
+			[]string{"a", "b", "c", "d"}, "myapp: report:send takes at most 3 arguments, got 4\n"},
+		{"one wanted and one optional, none given", withOptionalArgs(echo("report:send", "id"), "format"), nil,
+			"myapp: report:send wants <id>\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -153,6 +160,43 @@ func TestRunCountsArgumentsInPlainEnglish(t *testing.T) {
 				t.Errorf("stderr opens with %q, want %q", firstLine(got.stderr), tc.stderr)
 			}
 		})
+	}
+}
+
+// withOptionalArgs returns cmd with the optional arguments called names.
+func withOptionalArgs(cmd gonsole.Command, names ...string) gonsole.Command {
+	cmd.OptionalArgs = names
+	return cmd
+}
+
+func TestRunPassesTheOptionalArgumentsTheLineGives(t *testing.T) {
+	t.Parallel()
+
+	cmd := withOptionalArgs(echo("report:send", "id"), "format", "email")
+	for _, args := range [][]string{{"a"}, {"a", "b"}, {"a", "b", "c"}} {
+		t.Run(fmt.Sprintf("%d given", len(args)), func(t *testing.T) {
+			t.Parallel()
+
+			got := execute(t, single(cmd), append([]string{"report:send"}, args...)...)
+
+			if got.code != gonsole.ExitDone {
+				t.Errorf("code = %d, want %d, stderr %q", got.code, gonsole.ExitDone, got.stderr)
+			}
+			if want := "report:send " + strings.Join(args, " ") + "\n"; got.stdout != want {
+				t.Errorf("stdout = %q, want %q", got.stdout, want)
+			}
+		})
+	}
+}
+
+func TestHelpShowsTheOptionalArgumentsInBrackets(t *testing.T) {
+	t.Parallel()
+
+	got := execute(t, single(withOptionalArgs(echo("report:send", "id"), "format", "email")), "report:send", "-h")
+
+	want := "print the arguments\n\nUsage:\n  myapp report:send <id> [<format>] [<email>]\n"
+	if got.stdout != want {
+		t.Errorf("stdout = %q, want %q", got.stdout, want)
 	}
 }
 

@@ -87,7 +87,7 @@ func (r *runner) invoke(ctx context.Context, cmd Command, args []string) (err er
 	defer recoverRun(cmd.Name, &err)
 	call, err := r.prepare(cmd, args)
 	if errors.Is(err, flag.ErrHelp) {
-		_, err = io.WriteString(r.stdout, r.page(r.reached, r.flags))
+		_, err = io.WriteString(r.stdout, r.helpPage(r.reached, r.flags))
 		return err
 	}
 	if err != nil {
@@ -108,7 +108,7 @@ func (r *runner) prepare(cmd Command, args []string) (Call, error) {
 	if err != nil {
 		return Call{}, Misuse(fmt.Errorf("%s: %w", cmd.Name, err))
 	}
-	if err := arity(cmd, positional); err != nil {
+	if err := checkArgumentCount(cmd, positional); err != nil {
 		return Call{}, err
 	}
 	if cmd.Capability != "" && strings.TrimSpace(s.as) == "" {
@@ -228,15 +228,20 @@ func isSwitch(f *flag.Flag) bool {
 	return isBoolean && boolean.IsBoolFlag()
 }
 
-// arity refuses positional arguments that do not match the names cmd declares.
-func arity(cmd Command, positional []string) error {
-	switch want := len(cmd.Args); {
-	case len(positional) < want:
+// checkArgumentCount rejects fewer positional arguments than cmd requires and more than it names.
+func checkArgumentCount(cmd Command, positional []string) error {
+	if len(positional) < len(cmd.Args) {
 		return Misuse(fmt.Errorf("%s wants <%s>", cmd.Name, cmd.Args[len(positional)]))
-	case len(positional) > want:
-		return Misuse(fmt.Errorf("%s takes %s, got %d", cmd.Name, arguments(want), len(positional)))
 	}
-	return nil
+	limit := len(cmd.Args) + len(cmd.OptionalArgs)
+	if len(positional) <= limit {
+		return nil
+	}
+	limitText := arguments(limit)
+	if len(cmd.OptionalArgs) > 0 {
+		limitText = "at most " + limitText
+	}
+	return Misuse(fmt.Errorf("%s takes %s, got %d", cmd.Name, limitText, len(positional)))
 }
 
 // arguments names a count of arguments in plain English.

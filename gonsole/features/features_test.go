@@ -34,6 +34,10 @@ func runFeature(t *testing.T, path string, initialize func(*godog.ScenarioContex
 	}
 }
 
+func TestArguments(t *testing.T) {
+	runFeature(t, "arguments.feature", initializeArguments)
+}
+
 func TestSeed(t *testing.T) {
 	runFeature(t, "seed.feature", initializeSeed)
 }

@@ -66,7 +66,7 @@ func (r *runner) help(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.WriteString(r.stdout, r.page(cmd, fs))
+	_, err = io.WriteString(r.stdout, r.helpPage(cmd, fs))
 	return err
 }
 
