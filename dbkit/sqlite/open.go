@@ -255,26 +255,41 @@ func checkHeader(path string, size int64) error {
 	if size == 0 {
 		return nil
 	}
+	head, err := readHeader(path)
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(head) == 0:
+		return nil // the file emptied after it was sized; an empty file opens as a new database
+	case len(head) == 1 && head[0] == 0:
+		return nil // the placeholder SQLite leaves on a file system that cannot hold an empty file
+	case !headerIsDatabase(head):
+		return fmt.Errorf("dbkit: the database path %s is not a database file", path)
+	}
+	return nil
+}
+
+// readHeader returns the first bytes of the file at path, up to a full database header.
+func readHeader(path string) ([]byte, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("dbkit: check the database file: %w", err)
+		return nil, fmt.Errorf("dbkit: check the database file: %w", err)
 	}
 	defer func() { _ = file.Close() }()
 	head := make([]byte, databaseHeaderSize)
 	read, err := io.ReadFull(file, head)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return fmt.Errorf("dbkit: check the database file: %w", err)
+		return nil, fmt.Errorf("dbkit: check the database file: %w", err)
 	}
-	head = head[:read]
-	switch {
-	case read == 0:
-		return nil // the file emptied after it was sized; an empty file opens as a new database
-	case read == 1 && head[0] == 0:
-		return nil // the placeholder SQLite leaves on a file system that cannot hold an empty file
-	case read < databaseHeaderSize, string(head[:len(databaseHeader)]) != databaseHeader, !validPageSize(head):
-		return fmt.Errorf("dbkit: the database path %s is not a database file", path)
-	}
-	return nil
+	return head[:read], nil
+}
+
+// headerIsDatabase reports whether head holds a complete database header.
+func headerIsDatabase(head []byte) bool {
+	return len(head) >= databaseHeaderSize &&
+		string(head[:len(databaseHeader)]) == databaseHeader &&
+		validPageSize(head)
 }
 
 // validPageSize reports whether the page size the header names is one SQLite writes.
