@@ -281,6 +281,10 @@ func TestWaitForListeningSkipsEveryOtherLine(t *testing.T) {
 		{"an empty address in JSON", `{"level":"INFO","msg":"listening","addr":""}`},
 		{"no address before another attribute", "level=INFO msg=listening addr= pid=1"},
 		{"text after a quoted address", `level=INFO msg=listening addr=":0"extra`},
+		{"a message that names a level", "INFO not  ready INFO listening addr=:0"},
+		{"a debug record with another message", "DEBUG-2 retrying msg=listening addr=:0"},
+		{"a warning with another message", "WARN retrying msg=listening addr=:0"},
+		{"an error with another message", "ERROR+4 retrying msg=listening addr=:0"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
