@@ -8,6 +8,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -213,15 +214,63 @@ func (e *missingFileError) Unwrap() error {
 	return fs.ErrNotExist
 }
 
-// checkFile returns the error for a database file that is missing without create, or that cannot be read.
+// databaseHeader is the text every SQLite database file starts with.
+const databaseHeader = "SQLite format 3\x00"
+
+// checkFile returns the error for a database file SQLite cannot use, or for one missing without create.
 func checkFile(path string, create bool) error {
-	_, err := os.Stat(path)
+	info, err := os.Stat(path)
 	switch {
-	case err == nil, create && errors.Is(err, fs.ErrNotExist):
-		return nil
+	case err == nil:
+		return checkUsable(path, info)
+	case create && errors.Is(err, fs.ErrNotExist):
+		return checkFolderReadOnly(path)
 	case errors.Is(err, fs.ErrNotExist):
 		return &missingFileError{path: path}
 	default:
 		return fmt.Errorf("dbkit: check the database file: %w", err)
 	}
+}
+
+// checkUsable returns the error for an existing path SQLite cannot use as its database file.
+func checkUsable(path string, info fs.FileInfo) error {
+	if info.IsDir() {
+		return fmt.Errorf("dbkit: the database path %s is a folder, not a database file", path)
+	}
+	if info.Size() > 0 {
+		if err := checkHeader(path); err != nil {
+			return err
+		}
+	}
+	if info.Mode().Perm()&0o222 == 0 {
+		return fmt.Errorf("dbkit: the database file %s is read only", path)
+	}
+	return checkFolderReadOnly(path)
+}
+
+// checkHeader returns the error for a file whose first bytes are not the header of a database file.
+func checkHeader(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("dbkit: check the database file: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	head := make([]byte, len(databaseHeader))
+	if _, err := io.ReadFull(file, head); err != nil || string(head) != databaseHeader {
+		return fmt.Errorf("dbkit: the database path %s is not a database file", path)
+	}
+	return nil
+}
+
+// checkFolderReadOnly returns the error for a database file whose folder is read only.
+func checkFolderReadOnly(path string) error {
+	folder := filepath.Dir(path)
+	info, err := os.Stat(folder)
+	if err != nil {
+		return fmt.Errorf("dbkit: check the database file: %w", err)
+	}
+	if info.Mode().Perm()&0o222 == 0 {
+		return fmt.Errorf("dbkit: the folder %s of the database file %s is read only", folder, path)
+	}
+	return nil
 }
