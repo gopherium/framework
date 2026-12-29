@@ -267,9 +267,11 @@ func checkHeader(path string, size int64) error {
 	}
 	head = head[:read]
 	switch {
-	case size == 1 && head[0] == 0:
+	case read == 0:
+		return nil // the file emptied after it was sized; an empty file opens as a new database
+	case read == 1 && head[0] == 0:
 		return nil // the placeholder SQLite leaves on a file system that cannot hold an empty file
-	case size < databaseHeaderSize, string(head[:len(databaseHeader)]) != databaseHeader, !validPageSize(head):
+	case read < databaseHeaderSize, string(head[:len(databaseHeader)]) != databaseHeader, !validPageSize(head):
 		return fmt.Errorf("dbkit: the database path %s is not a database file", path)
 	}
 	return nil
