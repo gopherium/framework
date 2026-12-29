@@ -17,7 +17,7 @@ Releases of this module are tagged `dbkit/sqlite/vX.Y.Z`.
 ### Changed
 
 - The module needs Go 1.27.5.
-- The error from `Open` for a missing file when `Create` is false now wraps `fs.ErrNotExist`.
+- The error from `Open` for a missing file when `Create` is false now wraps `fs.ErrNotExist`. A database path that is itself a symbolic link to a missing file still returns a separate error that does not wrap `fs.ErrNotExist`, regardless of `Create`.
 
 ## [0.5.0] - 2026-12-01
 
