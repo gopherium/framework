@@ -5,6 +5,7 @@ package features_test
 import (
 	"context"
 	"debug/buildinfo"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -244,6 +245,19 @@ func (w *world) checkSameInputs() error {
 	return nil
 }
 
+// checkInputsChecksumWithoutFiles checks that what the record names gives the checksum of the inputs of the program.
+func (w *world) checkInputsChecksumWithoutFiles() error {
+	if w.err != nil {
+		return w.err
+	}
+	record := w.programs[0].record
+	checksum := link.InputsChecksum(record.Version, record.Platform, record.StoreChecksum, record.Plugins...)
+	if got := hex.EncodeToString(checksum[:]); got != record.InputsChecksum {
+		return fmt.Errorf("the checksum of the inputs is %q without the files, want %q", got, record.InputsChecksum)
+	}
+	return nil
+}
+
 // checkRecord checks that the record beside the program names the store, the plugin called name and the program.
 func (w *world) checkRecord(name string) error {
 	if w.err != nil {
@@ -312,6 +326,8 @@ func bindLinkSteps(sc *godog.ScenarioContext, w *world) {
 	sc.Step(`^it holds the same bytes as on a machine that sets none of them$`, w.checkSameBytesOnOtherMachine)
 	sc.Step(`^both programs hold the same bytes$`, func() error { return w.checkSameBytes(w.programs[0].file) })
 	sc.Step(`^both have the same checksum of their inputs$`, w.checkSameInputs)
+	sc.Step(`^the checksums of the store and of both plugins alone give the checksum of its inputs$`,
+		w.checkInputsChecksumWithoutFiles)
 	sc.Step(`^the record names the store, "([^"]*)" with its version and the checksum of the program$`, w.checkRecord)
 	sc.Step(`^the module list inside the program names the module of "([^"]*)"$`, w.checkModuleList)
 	sc.Step(`^the program says it is the build "([^"]*)"$`,

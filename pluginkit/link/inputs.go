@@ -40,13 +40,30 @@ func NewInputs(store *Store, plugins ...*Plugin) (*Inputs, error) {
 
 // Checksum returns the SHA-256 of all a program is linked from but its variables, whatever the order of the plugins.
 func (i *Inputs) Checksum() [sha256.Size]byte {
+	return InputsChecksum(i.store.Version, i.store.Platform, i.store.Checksum, i.linkedPlugins()...)
+}
+
+// InputsChecksum returns what Inputs.Checksum returns for a store and plugins, from what a list says of them alone.
+func InputsChecksum(version, platform, storeChecksum string, plugins ...LinkedPlugin) [sha256.Size]byte {
 	var lines strings.Builder
 	fmt.Fprintf(&lines, "core %s\nplatform %s\nstore sha256:%s\nrecipe %d\n",
-		i.store.Version, i.store.Platform, i.store.Checksum, recipeVersion)
-	for _, plugin := range i.plugins {
+		version, platform, storeChecksum, recipeVersion)
+	sortedPlugins := slices.SortedFunc(slices.Values(plugins),
+		func(a, b LinkedPlugin) int { return strings.Compare(a.ID, b.ID) })
+	for _, plugin := range sortedPlugins {
 		fmt.Fprintf(&lines, "plugin %s %s sha256:%s\n", plugin.ID, plugin.Version, plugin.Checksum)
 	}
 	return sha256.Sum256([]byte(lines.String()))
+}
+
+// linkedPlugins returns the plugins as the record of the program names them.
+func (i *Inputs) linkedPlugins() []LinkedPlugin {
+	var linkedPlugins []LinkedPlugin
+	for _, plugin := range i.plugins {
+		linkedPlugins = append(linkedPlugins,
+			LinkedPlugin{ID: plugin.ID, Version: plugin.Version, Checksum: plugin.Checksum})
+	}
+	return linkedPlugins
 }
 
 // checkPlugin rejects a plugin for another store, with the id of a built-in plugin or with a package of the store.
