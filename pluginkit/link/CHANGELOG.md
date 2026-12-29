@@ -17,3 +17,4 @@ Releases of this module are tagged `pluginkit/link/vX.Y.Z`.
 - `ReadStore` and `ReadPlugin` read the list of a store and of a compiled plugin and check every file it names.
 - `WriteProgram` links a store and plugins into a new program on a machine without Go, and writes beside it a record of what it was linked from, which `ReadRecord` reads.
 - `Inputs.Checksum` is one checksum of the store and the plugins a program is linked from, whatever the order of the plugins.
+- `InputsChecksum` works out the same checksum from the names and checksums of a list, before the store and the plugins are downloaded.

@@ -232,6 +232,38 @@ func TestTheChecksumCoversEveryInputByLine(t *testing.T) {
 	}
 }
 
+func TestInputsChecksumNeedsNoFiles(t *testing.T) {
+	t.Parallel()
+	storeChecksum := strings.Repeat("a", 64)
+	hello := link.LinkedPlugin{ID: "hello", Version: "0.1.0", Checksum: strings.Repeat("b", 64)}
+	poems := link.LinkedPlugin{ID: "poems", Version: "0.3.0", Checksum: strings.Repeat("c", 64)}
+	storeLines := "core 1.4.0\nplatform linux/amd64\nstore sha256:" + storeChecksum + "\nrecipe 1\n"
+	pluginLines := "plugin hello 0.1.0 sha256:" + hello.Checksum + "\nplugin poems 0.3.0 sha256:" + poems.Checksum + "\n"
+	tests := map[string]struct {
+		plugins   []link.LinkedPlugin
+		wantLines string
+	}{
+		"no plugin":                {wantLines: storeLines},
+		"plugins sorted by id":     {plugins: []link.LinkedPlugin{hello, poems}, wantLines: storeLines + pluginLines},
+		"plugins in another order": {plugins: []link.LinkedPlugin{poems, hello}, wantLines: storeLines + pluginLines},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			plugins := slices.Clone(tc.plugins)
+
+			got := link.InputsChecksum("1.4.0", "linux/amd64", storeChecksum, plugins...)
+
+			if want := sha256.Sum256([]byte(tc.wantLines)); got != want {
+				t.Errorf("InputsChecksum() = %x, want %x", got, want)
+			}
+			if !slices.Equal(plugins, tc.plugins) {
+				t.Errorf("InputsChecksum() left the plugins as %v, want %v", plugins, tc.plugins)
+			}
+		})
+	}
+}
+
 func TestInputsThatDoNotFitTogetherAreRejected(t *testing.T) {
 	t.Parallel()
 	store := readStore(t)

@@ -12,6 +12,7 @@ Releases of this module are tagged `gonsole/vX.Y.Z`.
 
 ### Added
 
+- `Command.OptionalArgs`, the arguments after `Args` that a line may leave out. The help page shows them in brackets.
 - `Program.MailRelaySetting`, which makes `seed` reject while that setting is set unless the line passes `-allow-mail-relay`.
 
 ### Changed

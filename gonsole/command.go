@@ -20,6 +20,8 @@ type Command struct {
 	Summary string
 	// Args names the positional arguments in order, each one required.
 	Args []string
+	// OptionalArgs names the positional arguments after Args in order, which a line may leave out from the last one on.
+	OptionalArgs []string
 	// Flags declares the command's own flags, nil for none.
 	Flags func(fs *flag.FlagSet)
 	// Needs names the command's own flags the line must set to a text that is not blank, nil for none.
@@ -38,7 +40,7 @@ type Command struct {
 
 // Call is what one run of a command receives.
 type Call struct {
-	// Args holds the positional arguments, one per name in Command.Args.
+	// Args holds the positional arguments, one per name in Command.Args, then the given ones of Command.OptionalArgs.
 	Args []string
 	// Flags maps each of the command's own flags the line set to its value, the engine flags left out.
 	Flags map[string]string

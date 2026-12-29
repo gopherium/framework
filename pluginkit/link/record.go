@@ -64,16 +64,11 @@ func createRecord(programFile string) error {
 // newRecord returns the record of a program linked from inputs with variables, before there is a program.
 func newRecord(inputs *Inputs, variables []Variable) Record {
 	store, inputsChecksum := inputs.store, inputs.Checksum()
-	record := Record{
+	return Record{
 		Format: recordFormat, Recipe: recipeVersion, Version: store.Version, Commit: store.Commit,
-		Platform: store.Platform, StoreChecksum: store.Checksum, InputsChecksum: hex.EncodeToString(inputsChecksum[:]),
-		Variables: variables,
+		Platform: store.Platform, StoreChecksum: store.Checksum, Plugins: inputs.linkedPlugins(),
+		InputsChecksum: hex.EncodeToString(inputsChecksum[:]), Variables: variables,
 	}
-	for _, plugin := range inputs.plugins {
-		record.Plugins = append(record.Plugins,
-			LinkedPlugin{ID: plugin.ID, Version: plugin.Version, Checksum: plugin.Checksum})
-	}
-	return record
 }
 
 // write writes the record beside the program in programFile.

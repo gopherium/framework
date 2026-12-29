@@ -156,7 +156,7 @@ func (r *runner) exit(err error) int {
 		return ExitFailed
 	}
 	if r.flags != nil {
-		_, _ = io.WriteString(r.stderr, "\n"+r.page(r.reached, r.flags))
+		_, _ = io.WriteString(r.stderr, "\n"+r.helpPage(r.reached, r.flags))
 	}
 	return ExitMisused
 }

@@ -27,6 +27,11 @@ Feature: Linking plugins into a program
     Then both programs hold the same bytes
     And both have the same checksum of their inputs
 
+  Scenario: The checksum of the inputs is known without the files
+    Given the plugins "hello" and "poems" compiled against the store
+    When the program is linked with "hello" and "poems"
+    Then the checksums of the store and of both plugins alone give the checksum of its inputs
+
   Scenario: The record names what the program was linked from
     Given the plugin "hello" compiled against the store
     When the program is linked with "hello"

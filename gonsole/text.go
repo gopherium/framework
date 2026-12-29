@@ -116,20 +116,23 @@ func (s shelf) width() int {
 	return longest + 2
 }
 
-// page returns the help page of cmd, whose flags fs holds.
-func (r *runner) page(cmd Command, fs *flag.FlagSet) string {
-	flagged := false
-	fs.VisitAll(func(*flag.Flag) { flagged = true })
+// helpPage returns the help page of cmd, whose flags fs holds.
+func (r *runner) helpPage(cmd Command, fs *flag.FlagSet) string {
+	hasFlags := false
+	fs.VisitAll(func(*flag.Flag) { hasFlags = true })
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n\nUsage:\n  %s %s", cmd.Summary, r.program.Name, cmd.Name)
-	if flagged {
+	if hasFlags {
 		b.WriteString(" [flags]")
 	}
 	for _, arg := range cmd.Args {
 		fmt.Fprintf(&b, " <%s>", arg)
 	}
+	for _, arg := range cmd.OptionalArgs {
+		fmt.Fprintf(&b, " [<%s>]", arg)
+	}
 	b.WriteString("\n")
-	if flagged {
+	if hasFlags {
 		b.WriteString("\nFlags:\n")
 		fs.SetOutput(&b)
 		fs.PrintDefaults()
