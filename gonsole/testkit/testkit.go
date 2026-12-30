@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -63,15 +65,50 @@ func FreeAddr(t testing.TB) string {
 	return address
 }
 
-// WaitForListening blocks until the server logs on stderr that it is listening.
-func WaitForListening(t testing.TB, stderr io.Reader) {
+// WaitForListening returns the address Serve logs on stderr once it listens, and drains the rest of stderr.
+func WaitForListening(t testing.TB, stderr io.Reader) string {
 	t.Helper()
 	lines := bufio.NewScanner(stderr)
 	for lines.Scan() {
-		if strings.Contains(lines.Text(), "listening") {
+		if address := listeningAddress(lines.Text()); address != "" {
 			go func() { _, _ = io.Copy(io.Discard, stderr) }()
-			return
+			return address
 		}
 	}
 	t.Fatal("server never reported listening")
+	return ""
+}
+
+// quotedText matches a quoted string as slog's handlers write it.
+const quotedText = `"(?:[^"\\]|\\.)*"`
+
+// textAttribute matches an attribute as slog's text and default handlers write it.
+const textAttribute = `(?:` + quotedText + `|[^ ="]+)=(?:` + quotedText + `|[^ "]+)`
+
+// textAttributes matches any number of attributes, each after a space.
+const textAttributes = `(?: +` + textAttribute + `)*`
+
+// textRecordPattern matches a line of slog's text or default handler, capturing its message and the address it names.
+var textRecordPattern = regexp.MustCompile(
+	`(?:(?:` + textAttribute + ` )*?msg=|(?:DEBUG|INFO|WARN|ERROR)[-+\d]* )(.*?)` + textAttributes +
+		` +(?:(?:[^ ="]+\.)?addr|"(?:[^"\\]|\\.)*\.addr")=(` + quotedText + `|[^ "]+)` + textAttributes + `$`)
+
+// jsonRecordPattern matches a line of slog's JSON handler, capturing its message and the address it names.
+var jsonRecordPattern = regexp.MustCompile(
+	`"msg":"(.*?)",.*"addr":(` + quotedText + `)(?:,(?:[^]["]|` + quotedText + `)*(?:\[.*)?)?\}+$`)
+
+// listeningAddress returns the address line names, empty unless its message is listening.
+func listeningAddress(line string) string {
+	pattern := textRecordPattern
+	if strings.HasPrefix(line, "{") {
+		pattern = jsonRecordPattern
+	}
+	record := pattern.FindStringSubmatch(line)
+	if record == nil || record[1] != "listening" {
+		return ""
+	}
+	if unquotedAddress, err := strconv.Unquote(record[2]); err == nil {
+		return unquotedAddress
+	}
+	return record[2]
 }
