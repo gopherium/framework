@@ -112,7 +112,7 @@ func TestMissingFileIsRefusedWithoutCreate(t *testing.T) {
 		t.Errorf("Open() = %v, %v, want nil and %q", db, err, want)
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("Open() error = %v, want fs.ErrNotExist", err)
+		t.Errorf("Open() error = %v, want an error marked ErrNotExist", err)
 	}
 	mustNotExist(t, path)
 
