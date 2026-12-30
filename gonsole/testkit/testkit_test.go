@@ -305,6 +305,15 @@ func TestWaitForListeningWithLoggerAttributes(t *testing.T) {
 	handlers := map[string]func(io.Writer) slog.Handler{
 		"text": func(w io.Writer) slog.Handler { return slog.NewTextHandler(w, nil) },
 		"JSON": func(w io.Writer) slog.Handler { return slog.NewJSONHandler(w, nil) },
+		"text with a source": func(w io.Writer) slog.Handler {
+			return slog.NewTextHandler(w, &slog.HandlerOptions{AddSource: true,
+				ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+					if source, ok := attr.Value.Any().(*slog.Source); ok {
+						source.File = "/my INFO app/serve.go"
+					}
+					return attr
+				}})
+		},
 	}
 	cases := []struct {
 		name           string
@@ -398,6 +407,7 @@ func TestWaitForListeningReadsTheLogOfTheDefaultLogger(t *testing.T) {
 
 	for _, line := range []string{
 		"INFO listening addr=127.0.0.1:8080",
+		"myapp:INFO listening addr=127.0.0.1:8080",
 		"2026/12/29 12:00:00 INFO listening service=myapp addr=127.0.0.1:8080",
 		"2026/12/29 12:00:00 INFO listening  service=myapp  addr=127.0.0.1:8080",
 	} {

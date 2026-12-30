@@ -82,12 +82,15 @@ func WaitForListening(t testing.TB, stderr io.Reader) string {
 // quotedText matches a quoted string as slog's handlers write it.
 const quotedText = `"(?:[^"\\]|\\.)*"`
 
-// textAttributes matches any number of attributes as slog's text and default handlers write them.
-const textAttributes = `(?: +(?:` + quotedText + `|[^ ="]+)=(?:` + quotedText + `|[^ "]+))*`
+// textAttribute matches an attribute as slog's text and default handlers write it.
+const textAttribute = `(?:` + quotedText + `|[^ ="]+)=(?:` + quotedText + `|[^ "]+)`
+
+// textAttributes matches any number of attributes, each after a space.
+const textAttributes = `(?: +` + textAttribute + `)*`
 
 // textRecordPattern matches a line of slog's text or default handler, capturing its message and the address it names.
 var textRecordPattern = regexp.MustCompile(
-	`(?:msg=|(?:^| )(?:DEBUG|INFO|WARN|ERROR)[-+\d]* )(.*?)` + textAttributes +
+	`(?:(?:` + textAttribute + ` )*?msg=|(?:DEBUG|INFO|WARN|ERROR)[-+\d]* )(.*?)` + textAttributes +
 		` +(?:(?:[^ ="]+\.)?addr|"(?:[^"\\]|\\.)*\.addr")=(` + quotedText + `|[^ "]+)` + textAttributes + `$`)
 
 // jsonRecordPattern matches a line of slog's JSON handler, capturing its message and the address it names.
