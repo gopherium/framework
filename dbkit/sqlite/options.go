@@ -52,7 +52,7 @@ type Options struct {
 	Functions *dbkit.FunctionList
 	// BaseFolder is the absolute folder a relative path resolves against, and empty refuses a relative path.
 	BaseFolder string
-	// Create lets Open accept a missing file, which the first connection creates.
+	// Create lets the first connection create a missing file, which Open otherwise rejects with an fs.ErrNotExist error.
 	Create bool
 	// Logger receives the notes of the handle, and nil discards them.
 	Logger *slog.Logger
