@@ -11,9 +11,6 @@ import (
 // statfs reads the file system facts of the file or folder at path.
 var statfs = unix.Statfs
 
-// faccessat returns nil when the system allows an access to the file or folder at a path.
-var faccessat = unix.Faccessat2
-
 // networkSystems names each network file system Open and Snapshot refuse, by its Statfs_t.Type magic number.
 var networkSystems = map[uint32]string{
 	unix.NFS_SUPER_MAGIC:   "NFS",

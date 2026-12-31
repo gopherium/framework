@@ -11,9 +11,6 @@ import (
 // statfs reads the file system facts of the file or folder at path.
 var statfs = unix.Statfs
 
-// faccessat returns nil when the system allows an access to the file or folder at a path.
-var faccessat = unix.Faccessat
-
 // remoteSystem returns the Fstypename of the file system of path when macOS does not mark it local, or "" when it does.
 func remoteSystem(path string) (string, error) {
 	var st unix.Statfs_t

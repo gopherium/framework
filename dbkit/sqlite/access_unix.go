@@ -6,14 +6,15 @@ package sqlite
 
 import (
 	"errors"
+	"io/fs"
 
 	"golang.org/x/sys/unix"
 )
 
 // checkWritable returns the error of the system when it denies this process a write to the file or folder at path.
 func checkWritable(path string) error {
-	err := faccessat(unix.AT_FDCWD, path, unix.W_OK, unix.AT_EACCESS)
-	if errors.Is(err, unix.EACCES) || errors.Is(err, unix.EROFS) {
+	err := writeAccess(path)
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, unix.EROFS) {
 		return err
 	}
 	return nil
