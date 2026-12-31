@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/gopherium/framework/pluginkit/catalog"
+	"github.com/gopherium/framework/pluginkit/catalog/catalogtest"
 	"github.com/gopherium/framework/pluginkit/catalog/signature"
 )
 
@@ -100,7 +101,7 @@ func (s *webServer) serveFile(path string, content []byte) {
 // publish serves listFile as the list 20 and a timestamp file that names it, valid until 8 January.
 func (s *webServer) publish(t *testing.T, listFile []byte) {
 	t.Helper()
-	timestampFile, err := catalog.SignTimestamp(listFile, january(8), timestampKey)
+	timestampFile, err := newSigner().SignTimestamp(listFile, january(8), timestampKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,16 +120,6 @@ func (s *webServer) newRepository(t *testing.T) catalog.Repository {
 		Address: address, Client: s.Client(), MaxListSize: 1 << 20,
 		TimestampKeys: publicKeys(timestampKey), ListKeys: publicKeys(listKey),
 	}
-}
-
-// signList returns the file of list signed with key.
-func signList(t *testing.T, list catalog.List, key ed25519.PrivateKey) []byte {
-	t.Helper()
-	listFile, err := catalog.SignList(list, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return listFile
 }
 
 // signText returns a file with the signature of text in its first line.
@@ -158,7 +149,7 @@ func TestTheNewestListIsRead(t *testing.T) {
 	t.Parallel()
 
 	server := newWebServer(t)
-	server.publish(t, signList(t, newList(), listKey))
+	server.publish(t, catalogtest.SignList(t, newList(), listKey))
 
 	list, err := server.newRepository(t).FetchList(t.Context(), 0, january(2))
 
@@ -171,7 +162,7 @@ func TestAnyTrustedKeyCanSign(t *testing.T) {
 	t.Parallel()
 
 	server := newWebServer(t)
-	server.publish(t, signList(t, newList(), listKey))
+	server.publish(t, catalogtest.SignList(t, newList(), listKey))
 	repository := server.newRepository(t)
 	repository.TimestampKeys = publicKeys(otherKey, timestampKey)
 	repository.ListKeys = publicKeys(otherKey, listKey)
@@ -185,7 +176,7 @@ func TestARequestAsksForACompressedFileAndSaysNothingElse(t *testing.T) {
 	t.Parallel()
 
 	server := newWebServer(t)
-	server.publish(t, signList(t, newList(), listKey))
+	server.publish(t, catalogtest.SignList(t, newList(), listKey))
 
 	if _, err := server.newRepository(t).FetchList(t.Context(), 10, january(2)); err != nil {
 		t.Fatal(err)
@@ -207,7 +198,7 @@ func TestARequestAsksForACompressedFileAndSaysNothingElse(t *testing.T) {
 func TestATimestampFileThatCannotBeTrustedIsRejected(t *testing.T) {
 	t.Parallel()
 
-	listFile := signList(t, newList(), listKey)
+	listFile := catalogtest.SignList(t, newList(), listKey)
 	for _, tc := range []struct {
 		name          string
 		timestampFile []byte
@@ -218,7 +209,7 @@ func TestATimestampFileThatCannotBeTrustedIsRejected(t *testing.T) {
 		{"without a signature", []byte(timestampText(t, listFile, nil)), []string{"signature", "1 keys"}},
 		{"empty", nil, []string{"signature"}},
 		{"not JSON", signText("not JSON", timestampKey), []string{"invalid character"}},
-		{"that is a list", signList(t, newList(), timestampKey), []string{`"list"`, `"timestamp"`}},
+		{"that is a list", catalogtest.SignList(t, newList(), timestampKey), []string{`"list"`, `"timestamp"`}},
 		{"of another format", signText(timestampText(t, listFile, map[string]any{"format": 2, "size": "large"}),
 			timestampKey), []string{"format 2", "format 1"}},
 		{"of a wrong type", signText(timestampText(t, listFile, map[string]any{"size": "large"}), timestampKey),
@@ -262,8 +253,8 @@ func TestAListThatCannotBeTrustedIsRejected(t *testing.T) {
 		listFile  []byte
 		wantTexts []string
 	}{
-		{"signed by another key", signList(t, newList(), otherKey), []string{"signature"}},
-		{"signed by the timestamp key", signList(t, newList(), timestampKey), []string{"signature"}},
+		{"signed by another key", catalogtest.SignList(t, newList(), otherKey), []string{"signature"}},
+		{"signed by the timestamp key", catalogtest.SignList(t, newList(), timestampKey), []string{"signature"}},
 		{"not JSON", signText("not JSON", listKey), []string{"invalid character"}},
 		{"that is a timestamp file", signText(timestampText(t, nil, nil), listKey), []string{`"timestamp"`, `"list"`}},
 		{"of another format", signText(`{`+validList+`, "format": 2, "serial": 20, "stores": 1}`, listKey),
@@ -294,10 +285,10 @@ func TestAListThatCannotBeTrustedIsRejected(t *testing.T) {
 func TestOnlyTheListTheTimestampFileNamesIsRead(t *testing.T) {
 	t.Parallel()
 
-	listFile := signList(t, newList(), listKey)
+	listFile := catalogtest.SignList(t, newList(), listKey)
 	otherList := newList()
 	otherList.Plugins[0].Name = "Museums"
-	otherListFile := signList(t, otherList, listKey)
+	otherListFile := catalogtest.SignList(t, otherList, listKey)
 	if len(otherListFile) != len(listFile) {
 		t.Fatalf("the other list file has %d bytes, want %d", len(otherListFile), len(listFile))
 	}
@@ -328,7 +319,7 @@ func TestAListOfExactlyTheAcceptedSizeIsRead(t *testing.T) {
 	t.Parallel()
 
 	server := newWebServer(t)
-	listFile := signList(t, newList(), listKey)
+	listFile := catalogtest.SignList(t, newList(), listKey)
 	server.publish(t, listFile)
 	repository := server.newRepository(t)
 	repository.MaxListSize = int64(len(listFile))
@@ -346,7 +337,7 @@ func TestAFileWithoutAnEndIsNotReadToTheEnd(t *testing.T) {
 			t.Parallel()
 
 			server := newWebServer(t)
-			server.publish(t, signList(t, newList(), listKey))
+			server.publish(t, catalogtest.SignList(t, newList(), listKey))
 			server.handleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
 				for err := error(nil); err == nil; {
 					_, err = w.Write(make([]byte, 1<<16))
@@ -369,7 +360,7 @@ func TestAnOlderListIsToldApartFromOtherErrors(t *testing.T) {
 	t.Parallel()
 
 	server := newWebServer(t)
-	server.publish(t, signList(t, newList(), listKey))
+	server.publish(t, catalogtest.SignList(t, newList(), listKey))
 
 	_, olderListErr := server.newRepository(t).FetchList(t.Context(), 21, january(2))
 	_, expiredErr := server.newRepository(t).FetchList(t.Context(), 20, january(8))
@@ -386,7 +377,7 @@ func TestAnErrorHasNoTextOfTheServer(t *testing.T) {
 	t.Parallel()
 
 	const serverText = "\x1b[2Jtext of the server"
-	listFile := signList(t, newList(), listKey)
+	listFile := catalogtest.SignList(t, newList(), listKey)
 	timestampFile := signText(timestampText(t, listFile, map[string]any{"checksum": serverText}), timestampKey)
 	for _, tc := range []struct {
 		name    string
@@ -452,7 +443,7 @@ func TestNoCookieIsSentOrKept(t *testing.T) {
 	t.Parallel()
 
 	server := newWebServer(t)
-	listFile := signList(t, newList(), listKey)
+	listFile := catalogtest.SignList(t, newList(), listKey)
 	server.publish(t, listFile)
 	server.handleFunc(catalog.ListPath(20), func(w http.ResponseWriter, _ *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "visitor", Value: "1"})
@@ -488,7 +479,7 @@ func TestNoRedirectIsFollowed(t *testing.T) {
 	t.Parallel()
 
 	server := newWebServer(t)
-	listFile := signList(t, newList(), listKey)
+	listFile := catalogtest.SignList(t, newList(), listKey)
 	server.publish(t, listFile)
 	server.serveFile("moved.txt", listFile)
 	server.handleFunc(catalog.ListPath(20), func(w http.ResponseWriter, r *http.Request) {
@@ -539,7 +530,7 @@ func TestTheBodyOfEveryAnswerIsClosed(t *testing.T) {
 	t.Parallel()
 
 	server := newWebServer(t)
-	server.publish(t, signList(t, newList(), listKey))
+	server.publish(t, catalogtest.SignList(t, newList(), listKey))
 	bodies := &openBodies{RoundTripper: server.Client().Transport}
 	repository := server.newRepository(t)
 	repository.Client = &http.Client{Transport: bodies}
@@ -571,7 +562,7 @@ func TestAnAnswerThatIsNoFileIsRejected(t *testing.T) {
 			t.Parallel()
 
 			server := newWebServer(t)
-			server.publish(t, signList(t, newList(), listKey))
+			server.publish(t, catalogtest.SignList(t, newList(), listKey))
 			server.handleFunc(catalog.ListPath(20), tc.handler)
 
 			_, err := server.newRepository(t).FetchList(t.Context(), 10, january(2))
@@ -585,7 +576,7 @@ func TestAStoppedFetchSaysSo(t *testing.T) {
 	t.Parallel()
 
 	server := newWebServer(t)
-	server.publish(t, signList(t, newList(), listKey))
+	server.publish(t, catalogtest.SignList(t, newList(), listKey))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -608,8 +599,11 @@ func TestAnAddressThatIsNoAddressIsRejected(t *testing.T) {
 func TestASignedFileIsTheSignatureThenTheContent(t *testing.T) {
 	t.Parallel()
 
-	listFile := signList(t, catalog.List{Serial: 20, Expires: january(31)}, listKey)
-	timestampFile, err := catalog.SignTimestamp(listFile, january(8), timestampKey)
+	listFile, err := newSigner().SignList(catalog.List{Serial: 20, Expires: january(31)}, nil, january(2), listKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timestampFile, err := newSigner().SignTimestamp(listFile, january(8), timestampKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -630,14 +624,15 @@ func TestASignedFileIsTheSignatureThenTheContent(t *testing.T) {
 func TestOnlyAListFileGetsATimestamp(t *testing.T) {
 	t.Parallel()
 
-	for name, listFile := range map[string]string{
-		"empty":                    "",
-		"without a signature":      `{"type":"list","format":1,"serial":20}`,
-		"not JSON":                 "signature\nnot JSON",
-		"of another format":        "signature\n" + `{"type":"list","format":2,"serial":20}`,
-		"that is a timestamp file": string(signText(timestampText(t, nil, nil), timestampKey)),
+	for name, listFile := range map[string][]byte{
+		"empty":                    nil,
+		"without a signature":      []byte(`{"type":"list","format":1,"serial":20}`),
+		"signed by another key":    signText(`{"type":"list","format":1,"serial":20}`, timestampKey),
+		"not JSON":                 signText("not JSON", listKey),
+		"of another format":        signText(`{"type":"list","format":2,"serial":20}`, listKey),
+		"that is a timestamp file": signText(timestampText(t, nil, nil), listKey),
 	} {
-		if file, err := catalog.SignTimestamp([]byte(listFile), january(8), timestampKey); err == nil || file != nil {
+		if file, err := newSigner().SignTimestamp(listFile, january(8), timestampKey); err == nil || file != nil {
 			t.Errorf("SignTimestamp() of a list file %s = %q, %v, want an error", name, file, err)
 		}
 	}
@@ -647,10 +642,14 @@ func TestADateJSONCannotHoldIsRejected(t *testing.T) {
 	t.Parallel()
 
 	year10000 := time.Date(10000, time.January, 1, 0, 0, 0, 0, time.UTC)
-	listFile, listErr := catalog.SignList(catalog.List{Expires: year10000}, listKey)
-	timestampFile, timestampErr := catalog.SignTimestamp(signList(t, newList(), listKey), year10000, timestampKey)
+	hourBefore := year10000.Add(-time.Hour)
+	list := catalog.List{Serial: 20, Expires: year10000}
+	checkErr := newSigner().CheckList(list, nil, hourBefore)
+	listFile, listErr := newSigner().SignList(list, nil, hourBefore, listKey)
+	timestampFile, timestampErr := newSigner().SignTimestamp(
+		catalogtest.SignList(t, newList(), listKey), year10000, timestampKey)
 
-	for name, err := range map[string]error{"SignList": listErr, "SignTimestamp": timestampErr} {
+	for name, err := range map[string]error{"CheckList": checkErr, "SignList": listErr, "SignTimestamp": timestampErr} {
 		if err == nil || !strings.HasPrefix(err.Error(), "catalog: ") {
 			t.Errorf("%s() = %v for the year 10000, want an error", name, err)
 		}

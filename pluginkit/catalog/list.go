@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package catalog reads and signs the list of compiled plugins a repository offers.
+// Package catalog reads, searches, checks and signs the list of compiled plugins a repository offers.
 package catalog
 
 import (
@@ -45,16 +45,31 @@ type Store struct {
 type Plugin struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Description says in one plain text what the plugin does.
+	Description string `json:"description"`
+	Author      Author `json:"author"`
+	// License is the SPDX identifier of the license of the plugin, such as Apache-2.0.
+	License string `json:"license"`
+	// SourceURL is where the source of the plugin is.
+	SourceURL string `json:"source_url"`
 	// ClosedReason is why nobody can install the plugin any more, and is empty while they can.
 	ClosedReason string `json:"closed_reason"`
 	// Versions has the newest version first.
 	Versions []PluginVersion `json:"versions"`
 }
 
+// Author is who makes a plugin, with the address of their website or none.
+type Author struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
 // PluginVersion is one version of a plugin, with a build for every store it fits.
 type PluginVersion struct {
-	Version string  `json:"version"`
-	Builds  []Build `json:"builds"`
+	Version string `json:"version"`
+	// PublishedAt is when the version was first on the list of its repository.
+	PublishedAt time.Time `json:"published_at"`
+	Builds      []Build   `json:"builds"`
 }
 
 // Build is where to download one version of a plugin compiled against one store.
@@ -85,13 +100,21 @@ func (l *List) Store(version, platform string) (Store, error) {
 	return l.Stores[index], nil
 }
 
-// NewestBuild returns the newest version of the plugin id that fits the store of storeChecksum, with its build.
-func (l *List) NewestBuild(id, storeChecksum string) (version string, build Build, err error) {
+// Plugin returns the plugin id of the list, a closed one too.
+func (l *List) Plugin(id string) (Plugin, error) {
 	index := slices.IndexFunc(l.Plugins, func(plugin Plugin) bool { return plugin.ID == id })
 	if index < 0 {
-		return "", Build{}, fmt.Errorf("%w: %s", ErrPluginNotListed, id)
+		return Plugin{}, fmt.Errorf("%w: %s", ErrPluginNotListed, id)
 	}
-	plugin := l.Plugins[index]
+	return l.Plugins[index], nil
+}
+
+// NewestBuild returns the newest version of the plugin id that fits the store of storeChecksum, with its build.
+func (l *List) NewestBuild(id, storeChecksum string) (version string, build Build, err error) {
+	plugin, err := l.Plugin(id)
+	if err != nil {
+		return "", Build{}, err
+	}
 	if plugin.ClosedReason != "" {
 		return "", Build{}, fmt.Errorf("%w: %s: %s", ErrPluginClosed, id, plugin.ClosedReason)
 	}

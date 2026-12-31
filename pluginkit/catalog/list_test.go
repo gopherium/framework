@@ -4,6 +4,7 @@ package catalog_test
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -40,12 +41,41 @@ func newList() catalog.List {
 			{ID: "gallery", Name: "Gallery", ClosedReason: "it lets strangers read drafts", Versions: []catalog.PluginVersion{
 				{Version: "0.3.0", Builds: []catalog.Build{newBuild("0.3.0", "store-22")}},
 			}},
-			{ID: "events", Name: "Events", Versions: []catalog.PluginVersion{
-				{Version: "0.0.2", Builds: []catalog.Build{newBuild("0.0.2", "store-22")}},
-				{Version: "0.0.1", Builds: []catalog.Build{newBuild("0.0.1", "store-22"), newBuild("0.0.1", "store-21")}},
-			}},
+			{
+				ID: "events", Name: "Events", Description: "Takes reservations.", License: "Apache-2.0",
+				Author:    catalog.Author{Name: "Maria Perez", URL: "https://example.com/maria"},
+				SourceURL: "https://example.com/maria/events",
+				Versions: []catalog.PluginVersion{
+					{Version: "0.0.2", PublishedAt: january(2), Builds: []catalog.Build{newBuild("0.0.2", "store-22")}},
+					{Version: "0.0.1", PublishedAt: january(1),
+						Builds: []catalog.Build{newBuild("0.0.1", "store-22"), newBuild("0.0.1", "store-21")}},
+				},
+			},
 		},
 	}
+}
+
+func TestAPluginIsFoundByItsIDEvenWhenItWasClosed(t *testing.T) {
+	t.Parallel()
+
+	list := newList()
+	for _, want := range list.Plugins {
+		if plugin, err := list.Plugin(want.ID); err != nil || !reflect.DeepEqual(plugin, want) {
+			t.Errorf("Plugin(%q) = %+v, %v, want %+v", want.ID, plugin, err, want)
+		}
+	}
+}
+
+func TestAPluginThatIsNotListedIsNotFound(t *testing.T) {
+	t.Parallel()
+
+	list := newList()
+	plugin, err := list.Plugin("feed")
+
+	if !errors.Is(err, catalog.ErrPluginNotListed) || !reflect.DeepEqual(plugin, catalog.Plugin{}) {
+		t.Errorf("Plugin(feed) = %+v, %v, want no plugin and %v", plugin, err, catalog.ErrPluginNotListed)
+	}
+	checkErrorNames(t, err, "feed")
 }
 
 func TestTheStoreOfAProgramIsFoundByItsVersionAndPlatform(t *testing.T) {
