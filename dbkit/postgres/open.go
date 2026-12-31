@@ -35,8 +35,8 @@ var (
 		dbkit.ErrAddress)
 )
 
-// poolKeys are the pool settings Open refuses in an address.
-var poolKeys = []string{"pool_max_conns", "pool_min_conns", "pool_min_idle_conns"}
+// poolSizeKeys are the pool size settings Open rejects in an address.
+var poolSizeKeys = []string{"pool_max_conns", "pool_min_conns", "pool_min_idle_conns"}
 
 // pingTimeoutKey is the pool setting pgx 5.10 sends to the server as a runtime parameter.
 const pingTimeoutKey = "pool_ping_timeout"
@@ -123,14 +123,14 @@ func poolConfig(address string) (*pgxpool.Config, error) {
 	return config, nil
 }
 
-// checkPoolKeys returns the error for the first refused pool setting among the runtime parameters params.
+// checkPoolKeys returns the error for the first rejected pool setting among the runtime parameters params.
 func checkPoolKeys(params map[string]string) error {
-	for _, key := range poolKeys {
-		if _, set := params[key]; set {
+	for _, key := range poolSizeKeys {
+		if _, ok := params[key]; ok {
 			return &PoolSizeSettingError{Key: key}
 		}
 	}
-	if _, set := params[pingTimeoutKey]; set {
+	if _, ok := params[pingTimeoutKey]; ok {
 		return errPingTimeout
 	}
 	return nil
