@@ -207,7 +207,7 @@ func (l limits) span() string {
 // checkRange rejects a value n that falls outside l or that overflowed past the ceiling.
 func (l limits) checkRange(n int64, isOverflow bool, value string, format func(int64) string) error {
 	switch {
-	case l.isTooLow(n):
+	case l.isTooLow(n, isOverflow):
 		return complaint(l.tooLowText(format), value)
 	case n > l.highest || isOverflow:
 		return complaint("must stand at or below "+format(l.highest), value)
@@ -216,14 +216,14 @@ func (l limits) checkRange(n int64, isOverflow bool, value string, format func(i
 }
 
 // isTooLow reports whether l rejects n for standing too low.
-func (l limits) isTooLow(n int64) bool {
+func (l limits) isTooLow(n int64, isOverflow bool) bool {
 	switch {
 	case n < 0:
 		return true
 	case n == 0:
 		return !l.allowZero
 	}
-	return n < l.lowest
+	return n < l.lowest && !isOverflow
 }
 
 // tooLowText says what a value that is too low for l must be.
