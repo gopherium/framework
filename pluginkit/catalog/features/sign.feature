@@ -29,6 +29,11 @@ Feature: Checking a list before it is signed
     When the next list is signed
     Then it is not signed, because of "events" and "0.0.1"
 
+  Scenario: A build that gets another version stops the list
+    Given the next list calls the version 0.0.1 of "events" 0.0.2
+    When the next list is signed
+    Then it is not signed, because of "events", "0.0.2" and "0.0.1"
+
   Scenario: A store that gets another version stops the list
     Given the last list has the store of the version 0.22.0
     And the next list gives the same store the version 0.23.0

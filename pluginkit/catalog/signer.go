@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"cmp"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
@@ -41,9 +42,9 @@ func (s Signer) CheckList(list List, lastFile []byte, now time.Time) error {
 	}
 	err = errors.Join(
 		s.checkSerialAndExpiry(list, lastList.Serial, now), checkFirstList(list, lastFile),
-		checkStores(list.Stores, lastList.Stores),
-		checkPlugins(list, lastList.Plugins, now), s.checkLastPlugins(list.Plugins, lastList.Plugins),
-		s.checkReopenedIDs(list.Plugins, lastList.Plugins),
+		checkStores(list.Stores, lastList.Stores), checkPlugins(list, lastList.Plugins, now),
+		checkChecksumsNotReused(list.Plugins, lastList.Plugins),
+		s.checkLastPlugins(list.Plugins, lastList.Plugins), s.checkReopenedIDs(list.Plugins, lastList.Plugins),
 	)
 	if err != nil {
 		return fmt.Errorf("catalog: the list cannot be signed:\n%w", err)
@@ -224,6 +225,45 @@ func checkBuilds(builds, lastBuilds []Build, stores []Store) error {
 				build.Checksum, lastBuilds[index].Checksum))
 		}
 		errs = append(errs, labelErrors(fmt.Sprintf("the build for the store %.12q", build.StoreChecksum), buildErrs...))
+	}
+	return errors.Join(errs...)
+}
+
+// labeledBuild is the checksum of a build with a label that names its plugin, its version and its store.
+type labeledBuild struct {
+	label, checksum string
+}
+
+// labeledBuildsOf returns each build of plugins with its label.
+func labeledBuildsOf(plugins []Plugin) []labeledBuild {
+	var builds []labeledBuild
+	for _, plugin := range plugins {
+		for _, pluginVersion := range plugin.Versions {
+			for _, build := range pluginVersion.Builds {
+				builds = append(builds, labeledBuild{
+					label: fmt.Sprintf("the plugin %q: the version %q: the build for the store %.12q",
+						plugin.ID, pluginVersion.Version, build.StoreChecksum),
+					checksum: build.Checksum,
+				})
+			}
+		}
+	}
+	return builds
+}
+
+// checkChecksumsNotReused returns an error for each build of plugins with the checksum of another one, a last one too.
+func checkChecksumsNotReused(plugins, lastPlugins []Plugin) error {
+	labels := map[string]string{}
+	for _, lastBuild := range labeledBuildsOf(lastPlugins) {
+		labels[lastBuild.checksum] = lastBuild.label
+	}
+	var errs []error
+	for _, build := range labeledBuildsOf(plugins) {
+		label := cmp.Or(labels[build.checksum], build.label)
+		if label != build.label {
+			errs = append(errs, fmt.Errorf("%s: its checksum is the one of %s", build.label, label))
+		}
+		labels[build.checksum] = label
 	}
 	return errors.Join(errs...)
 }

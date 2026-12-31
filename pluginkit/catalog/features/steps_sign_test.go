@@ -143,6 +143,21 @@ func (w *signWorld) changeBuild(id string) error {
 	return nil
 }
 
+// renameVersion calls version of the plugin id newVersion in the next list, with the builds it has.
+func (w *signWorld) renameVersion(version, id, newVersion string) error {
+	plugin, err := w.nextPlugin(id)
+	if err != nil {
+		return err
+	}
+	for i := range plugin.Versions {
+		if plugin.Versions[i].Version == version {
+			plugin.Versions[i].Version = newVersion
+			return nil
+		}
+	}
+	return fmt.Errorf("the next list has no version %s of %q", version, id)
+}
+
 // removePlugin takes the plugin id off the next list.
 func (w *signWorld) removePlugin(id string) {
 	w.nextList.Plugins = slices.DeleteFunc(w.nextList.Plugins, func(plugin catalog.Plugin) bool { return plugin.ID == id })
@@ -221,6 +236,7 @@ func bindSignSteps(sc *godog.ScenarioContext, w *signWorld) {
 	sc.Step(`^the next list opens "([^"]*)"$`, func(id string) error { return w.setClosedReason(id, "") })
 	sc.Step(`^the next list does not name "([^"]*)"$`, w.removePlugin)
 	sc.Step(`^the next list has another checksum for the build of "([^"]*)"$`, w.changeBuild)
+	sc.Step(`^the next list calls the version (\S+) of "([^"]*)" (\S+)$`, w.renameVersion)
 	sc.Step(`^the last list has the store of the version (\S+)$`, w.checkLastStore)
 	sc.Step(`^the next list gives the same store the version (\S+)$`, func(version string) {
 		w.nextList.Stores[0].Version = version

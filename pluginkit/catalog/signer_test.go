@@ -248,6 +248,22 @@ func TestAWrongBuildStopsTheList(t *testing.T) {
 		{"a build that changed", func(list *catalog.List) {
 			list.Plugins[0].Versions[1].Builds[0].Checksum = checksumOf("another build")
 		}, []string{`plugin "events"`, `version "0.0.1"`, "build", checksumOf("another build")[:12]}},
+		{"a build that gets another version", func(list *catalog.List) { list.Plugins[0].Versions[0].Version = "0.0.3" },
+			[]string{`plugin "events": the version "0.0.3": the build for the store "`,
+				`": its checksum is the one of the plugin "events": the version "0.0.2": the build for the store "`}},
+		{"one build for two stores", func(list *catalog.List) {
+			builds := list.Plugins[0].Versions[0].Builds
+			builds[1].Checksum = builds[0].Checksum
+		}, []string{`is the one of the plugin "events": the version "0.0.2": the build for the store "` +
+			checksumOf("store of 0.22.0 on linux/amd64")[:12]}},
+		{"one build for two new versions", func(list *catalog.List) {
+			plugin := newPlugin("photos", "Photos")
+			olderVersion := newVersion("photos", "0.0.1", january(10), list.Stores...)
+			newestVersion := olderVersion
+			newestVersion.Version = "0.0.2"
+			plugin.Versions = []catalog.PluginVersion{newestVersion, olderVersion}
+			list.Plugins = append(list.Plugins, plugin)
+		}, []string{`plugin "photos": the version "0.0.1"`, `is the one of the plugin "photos": the version "0.0.2"`}},
 		{"a build for no store", func(list *catalog.List) {
 			list.Plugins[0].Versions[1].Builds[0].StoreChecksum = checksumOf("no store")
 		}, []string{`version "0.0.1"`, checksumOf("no store")[:12], "no such store"}},
