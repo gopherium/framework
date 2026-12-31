@@ -64,7 +64,7 @@ func (s Signer) SignTimestamp(listFile []byte, expires time.Time, key ed25519.Pr
 		fileHeader: timestampHeader, Serial: list.Serial, Expires: expires,
 		Size: int64(len(listFile)), Checksum: checksumOf(listFile),
 	})
-	if err != nil {
+	if err := cmp.Or(s.checkFileSize(len(listFile)), err); err != nil {
 		return nil, fmt.Errorf("catalog: %w", err)
 	}
 	return signData(data, key), nil

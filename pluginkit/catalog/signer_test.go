@@ -438,6 +438,25 @@ func TestOnlyAListTheProgramsAcceptIsSigned(t *testing.T) {
 	}
 }
 
+func TestNoTimestampFileNamesAListTooLarge(t *testing.T) {
+	t.Parallel()
+
+	listFile := catalogtest.SignList(t, newNextList(), listKey)
+	signer := newSigner()
+
+	signer.MaxListSize = int64(len(listFile))
+	if _, err := signer.SignTimestamp(listFile, january(20), timestampKey); err != nil {
+		t.Errorf("SignTimestamp() = %v for a list of the accepted size, want nil", err)
+	}
+
+	signer.MaxListSize--
+	file, err := signer.SignTimestamp(listFile, january(20), timestampKey)
+	checkErrorNames(t, err, fmt.Sprintf("catalog: the list file has %d bytes", len(listFile)))
+	if file != nil {
+		t.Errorf("SignTimestamp() = %q for a list too large, want no file", file)
+	}
+}
+
 func TestAnEmptySignerSignsNoList(t *testing.T) {
 	t.Parallel()
 

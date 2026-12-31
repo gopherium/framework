@@ -111,7 +111,9 @@ func (w *repositoryWorld) setTimestampFormat(format string) {
 // signFiles returns the files of the repository by path, as the web server sends them.
 func (w *repositoryWorld) signFiles() (map[string][]byte, error) {
 	listFile := catalogtest.SignList(w.t, w.list, w.listSigner)
-	signer := catalog.Signer{ListKeys: []ed25519.PublicKey{w.listSigner.Public().(ed25519.PublicKey)}}
+	signer := catalog.Signer{
+		ListKeys: []ed25519.PublicKey{w.listSigner.Public().(ed25519.PublicKey)}, MaxListSize: int64(len(listFile)),
+	}
 	timestampFile, err := signer.SignTimestamp(listFile, w.timestampExpires, w.timestampSigner)
 	if err != nil {
 		return nil, err
