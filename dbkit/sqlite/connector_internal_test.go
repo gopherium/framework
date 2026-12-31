@@ -50,6 +50,8 @@ const (
 	internalCallsEach = 50
 	// internalOpenEnded starts the error of an open whose context ended before any try answered busy.
 	internalOpenEnded = "dbkit: open the database: "
+	// internalOpenFailed starts the error of an open of internalConnector that fails.
+	internalOpenFailed = "dbkit: open the database file /srv/site/site.db: "
 	// internalFreeTakes is how many times a test takes the free opening slot under an ended context.
 	internalFreeTakes = 64
 )
@@ -389,6 +391,9 @@ func TestConnectAnswersTheOpenError(t *testing.T) {
 	if !errors.Is(err, errStepFailed) || conn != nil {
 		t.Errorf("Connect() = %v, %v, want nil and the open error", conn, err)
 	}
+	if want := internalOpenFailed + errStepFailed.Error(); err == nil || err.Error() != want {
+		t.Errorf("Connect() error = %v, want %q", err, want)
+	}
 	if *opened != 1 {
 		t.Errorf("opens = %d, want one open for an error that is not busy", *opened)
 	}
@@ -550,6 +555,9 @@ func TestAFailedStepClosesTheConnection(t *testing.T) {
 
 			if !errors.Is(err, errStepFailed) || conn != nil {
 				t.Errorf("Connect() = %v, %v, want nil and the step's error", conn, err)
+			}
+			if want := internalOpenFailed + errStepFailed.Error(); err == nil || err.Error() != want {
+				t.Errorf("Connect() error = %v, want %q", err, want)
 			}
 			if !fake.closed {
 				t.Errorf("closed = %v, want the connection closed", fake.closed)

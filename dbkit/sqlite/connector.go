@@ -67,6 +67,24 @@ func newConnector(drv *modernc.Driver, path string, opts Options) *connector {
 	}
 }
 
+// openError is the failure to open a connection to the database file at path.
+type openError struct {
+	// path is the absolute path of the file.
+	path string
+	// err is what the driver answered.
+	err error
+}
+
+// Error returns the path of the file and what the driver answered.
+func (e *openError) Error() string {
+	return fmt.Sprintf("dbkit: open the database file %s: %v", e.path, e.err)
+}
+
+// Unwrap returns what the driver answered.
+func (e *openError) Unwrap() error {
+	return e.err
+}
+
 // Connect opens one connection, waiting while busy, optimizes it and passes it to the seam.
 func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err := ctx.Err(); err != nil {
@@ -77,7 +95,7 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 		return nil, err
 	}
 	if err := c.optimize(ctx, conn.(driver.ExecerContext)); err != nil {
-		return nil, errors.Join(err, conn.Close())
+		return nil, &openError{path: c.path, err: errors.Join(err, conn.Close())}
 	}
 	return seam.Wrap(c.path, conn), nil
 }
@@ -88,25 +106,25 @@ func (c *connector) openWaiting(ctx context.Context) (driver.Conn, error) {
 	defer deadline.Stop()
 	poll := time.NewTicker(c.busyPoll)
 	defer poll.Stop()
-	var busy error
+	var busyErr error
 	for {
-		got, answered := c.openOnce(ctx)
-		if !answered {
-			return nil, gaveUp(ctx, busy)
+		answer, isAnswered := c.openOnce(ctx)
+		if !isAnswered {
+			return nil, gaveUp(ctx, busyErr)
 		}
-		if got.err == nil {
-			return got.conn, nil
+		if answer.err == nil {
+			return answer.conn, nil
 		}
-		if !errors.Is(Classify(got.err), dbkit.ErrBusy) {
-			return nil, got.err
+		if !errors.Is(Classify(answer.err), dbkit.ErrBusy) {
+			return nil, &openError{path: c.path, err: answer.err}
 		}
-		busy = got.err
+		busyErr = answer.err
 		poll.Reset(c.busyPoll)
 		select {
 		case <-ctx.Done():
-			return nil, ended(ctx, busy)
+			return nil, ended(ctx, busyErr)
 		case <-deadline.C:
-			return nil, busy
+			return nil, busyErr
 		case <-poll.C:
 		}
 	}

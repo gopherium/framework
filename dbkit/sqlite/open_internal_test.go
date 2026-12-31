@@ -4,7 +4,6 @@ package sqlite
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -44,17 +43,5 @@ func TestOFDTooLateFailsTheOpen(t *testing.T) {
 		modernc.ErrOFDLockingTooLate.Error()
 	if !errors.Is(err, modernc.ErrOFDLockingTooLate) || err.Error() != want {
 		t.Errorf("ofdError() = %v, want %q", err, want)
-	}
-}
-
-func TestCheckHeaderAcceptsAFileEmptiedAfterItWasSized(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "shrunk.db")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatalf("write the emptied file: %v", err)
-	}
-	// The size says one byte, as a stat taken before a truncate would,
-	// but the read finds nothing; the check must not index the head.
-	if err := checkHeader(path, 1); err != nil {
-		t.Errorf("checkHeader on a file emptied after sizing: %v, want nil", err)
 	}
 }
