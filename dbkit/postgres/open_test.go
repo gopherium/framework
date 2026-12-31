@@ -363,7 +363,7 @@ func openSettingForms(t *testing.T, setting string) map[string]string {
 	}
 }
 
-func TestOpenRefusesAPoolKeyInTheAddress(t *testing.T) {
+func TestOpenRejectsAPoolSizeInTheAddress(t *testing.T) {
 	t.Parallel()
 
 	for _, key := range []string{"pool_max_conns", "pool_min_conns", "pool_min_idle_conns"} {
@@ -374,6 +374,10 @@ func TestOpenRefusesAPoolKeyInTheAddress(t *testing.T) {
 
 				if want := openPoolKeyError(key); !errors.Is(err, dbkit.ErrAddress) || err.Error() != want || h != nil {
 					t.Errorf("Open(%s) = %v, %v, want nil and %q", form, h, err, want)
+				}
+				var setting *postgres.PoolSizeSettingError
+				if !errors.As(err, &setting) || setting.Key != key {
+					t.Errorf("Open(%s) error = %v, want PoolSizeSettingError with key %q", form, err, key)
 				}
 				if err != nil && strings.Contains(err.Error(), openPoolKeyValue) {
 					t.Errorf("Open(%s) error = %v, want no part of the value", form, err)
@@ -398,7 +402,7 @@ var (
 	openBelowZero = openDuration{"below zero", "-7391ms"}
 )
 
-func TestOpenRefusesAPoolDurationThatStopsThePool(t *testing.T) {
+func TestOpenRejectsAPoolDurationOutOfRange(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -410,6 +414,8 @@ func TestOpenRefusesAPoolDurationThatStopsThePool(t *testing.T) {
 			"the address sets pool_health_check_period to zero or less, give it a positive duration"},
 		{"pool_max_conn_lifetime", []openDuration{openZero, openBelowZero}, "dbkit: refused database address: " +
 			"the address sets pool_max_conn_lifetime to zero or less, give it a positive duration"},
+		{"pool_max_conn_idle_time", []openDuration{openZero, openBelowZero}, "dbkit: refused database address: " +
+			"the address sets pool_max_conn_idle_time to zero or less, give it a positive duration"},
 		{"pool_max_conn_lifetime_jitter", []openDuration{openBelowZero}, "dbkit: refused database address: " +
 			"the address sets pool_max_conn_lifetime_jitter below zero, give it zero or a positive duration"},
 	}
@@ -476,6 +482,16 @@ func TestOpenPassesTheOtherPoolSettingsToPgx(t *testing.T) {
 		config.HealthCheckPeriod != 13*time.Second || config.MaxConnLifetimeJitter != 3*time.Second {
 		t.Errorf("pool lifetime, idle time, health check period, jitter = %v, %v, %v, %v, want 11m, 7m, 13s, 3s",
 			config.MaxConnLifetime, config.MaxConnIdleTime, config.HealthCheckPeriod, config.MaxConnLifetimeJitter)
+	}
+}
+
+func TestOpenAcceptsTheShortestIdleTime(t *testing.T) {
+	t.Parallel()
+
+	h := mustOpen(t, openUnreachable(t)+"&pool_max_conn_idle_time=1ns", openMaxConns)
+
+	if got := h.Pool.Config().MaxConnIdleTime; got != time.Nanosecond {
+		t.Errorf("pool idle time = %v, want 1ns", got)
 	}
 }
 

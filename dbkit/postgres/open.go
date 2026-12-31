@@ -24,6 +24,9 @@ var (
 	// errLifetime refuses an address that sets pool_max_conn_lifetime to zero or less.
 	errLifetime = fmt.Errorf("%w: the address sets pool_max_conn_lifetime to zero or less, "+
 		"give it a positive duration", dbkit.ErrAddress)
+	// errIdleTime rejects an address that sets pool_max_conn_idle_time to zero or less.
+	errIdleTime = fmt.Errorf("%w: the address sets pool_max_conn_idle_time to zero or less, "+
+		"give it a positive duration", dbkit.ErrAddress)
 	// errJitter refuses an address that sets pool_max_conn_lifetime_jitter below zero.
 	errJitter = fmt.Errorf("%w: the address sets pool_max_conn_lifetime_jitter below zero, "+
 		"give it zero or a positive duration", dbkit.ErrAddress)
@@ -32,16 +35,27 @@ var (
 		dbkit.ErrAddress)
 )
 
-// poolKeys are the pool settings Open refuses in an address.
-var poolKeys = []string{"pool_max_conns", "pool_min_conns", "pool_min_idle_conns"}
+// poolSizeKeys are the pool size settings Open rejects in an address.
+var poolSizeKeys = []string{"pool_max_conns", "pool_min_conns", "pool_min_idle_conns"}
 
 // pingTimeoutKey is the pool setting pgx 5.10 sends to the server as a runtime parameter.
 const pingTimeoutKey = "pool_ping_timeout"
 
-// errPoolKey returns the error for an address that sets the pool setting key.
-func errPoolKey(key string) error {
-	return fmt.Errorf("%w: the address sets %s, Options.MaxConns sets the cap and the pool opens no idle connection",
-		dbkit.ErrAddress, key)
+// PoolSizeSettingError reports a pool size setting Open rejects in an address.
+type PoolSizeSettingError struct {
+	// Key is pool_max_conns, pool_min_conns or pool_min_idle_conns.
+	Key string
+}
+
+// Error returns the rejected setting and the option that sizes the pool.
+func (e *PoolSizeSettingError) Error() string {
+	return fmt.Sprintf("%v: the address sets %s, Options.MaxConns sets the cap and the pool opens no idle connection",
+		dbkit.ErrAddress, e.Key)
+}
+
+// Unwrap returns dbkit.ErrAddress.
+func (e *PoolSizeSettingError) Unwrap() error {
+	return dbkit.ErrAddress
 }
 
 // Options configures one PostgreSQL pool. MaxConns is required.
@@ -107,26 +121,28 @@ func poolConfig(address string) (*pgxpool.Config, error) {
 	return config, nil
 }
 
-// checkPoolKeys returns the error for the first refused pool setting among the runtime parameters params.
+// checkPoolKeys returns the error for the first rejected pool setting among the runtime parameters params.
 func checkPoolKeys(params map[string]string) error {
-	for _, key := range poolKeys {
-		if _, set := params[key]; set {
-			return errPoolKey(key)
+	for _, key := range poolSizeKeys {
+		if _, ok := params[key]; ok {
+			return &PoolSizeSettingError{Key: key}
 		}
 	}
-	if _, set := params[pingTimeoutKey]; set {
+	if _, ok := params[pingTimeoutKey]; ok {
 		return errPingTimeout
 	}
 	return nil
 }
 
-// checkDurations returns the error for the first pool duration of config that stops the pool.
+// checkDurations returns the error for the first pool duration of config that is out of range.
 func checkDurations(config *pgxpool.Config) error {
 	switch {
 	case config.HealthCheckPeriod <= 0:
 		return errHealthCheck
 	case config.MaxConnLifetime <= 0:
 		return errLifetime
+	case config.MaxConnIdleTime <= 0:
+		return errIdleTime
 	case config.MaxConnLifetimeJitter < 0:
 		return errJitter
 	}
