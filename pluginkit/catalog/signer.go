@@ -40,7 +40,8 @@ func (s Signer) CheckList(list List, lastFile []byte, now time.Time) error {
 		return err
 	}
 	err = errors.Join(
-		s.checkSerialAndExpiry(list, lastList.Serial, now), checkFirstList(list, lastFile), checkStores(list.Stores),
+		s.checkSerialAndExpiry(list, lastList.Serial, now), checkFirstList(list, lastFile),
+		checkStores(list.Stores, lastList.Stores),
 		checkPlugins(list, lastList.Plugins, now), s.checkLastPlugins(list.Plugins, lastList.Plugins),
 		s.checkReopenedIDs(list.Plugins, lastList.Plugins),
 	)
@@ -116,20 +117,36 @@ func checkFirstList(list List, lastFile []byte) error {
 	return nil
 }
 
-// checkStores returns what is wrong with each of stores.
-func checkStores(stores []Store) error {
+// checkStores returns what is wrong with each of stores, which follow lastStores.
+func checkStores(stores, lastStores []Store) error {
 	var errs []error
 	for i, store := range stores {
 		var onceErr error
 		if slices.ContainsFunc(stores[:i], func(other Store) bool {
-			return other.Checksum == store.Checksum || other.Version == store.Version && other.Platform == store.Platform
+			return other.Checksum == store.Checksum || isForSameProgram(other, store)
 		}) {
 			onceErr = errors.New("it is there twice")
 		}
 		errs = append(errs, labelErrors(fmt.Sprintf("the store %q on %q", store.Version, store.Platform), onceErr,
-			checkVersionAndPlatform(store), field{"checksum", store.Checksum}.checkChecksum(), checkArchive(store.Archive)))
+			checkVersionAndPlatform(store), checkSameProgram(store, lastStores),
+			field{"checksum", store.Checksum}.checkChecksum(), checkArchive(store.Archive)))
 	}
 	return errors.Join(errs...)
+}
+
+// isForSameProgram reports whether store and otherStore are for one version of the program on one platform.
+func isForSameProgram(store, otherStore Store) bool {
+	return store.Version == otherStore.Version && store.Platform == otherStore.Platform
+}
+
+// checkSameProgram returns an error when lastStores has the checksum of store for another version or platform.
+func checkSameProgram(store Store, lastStores []Store) error {
+	index := slices.IndexFunc(lastStores, func(lastStore Store) bool { return lastStore.Checksum == store.Checksum })
+	if index < 0 || isForSameProgram(store, lastStores[index]) {
+		return nil
+	}
+	return fmt.Errorf("its checksum %.12q is the one of the store %q on %q in the last list",
+		store.Checksum, lastStores[index].Version, lastStores[index].Platform)
 }
 
 // checkVersionAndPlatform returns an error when no program could name the version and the platform of store.

@@ -29,6 +29,12 @@ Feature: Checking a list before it is signed
     When the next list is signed
     Then it is not signed, because of "events" and "0.0.1"
 
+  Scenario: A store that gets another version stops the list
+    Given the last list has the store of the version 0.22.0
+    And the next list gives the same store the version 0.23.0
+    When the next list is signed
+    Then it is not signed, because of "0.23.0" and "0.22.0"
+
   Scenario: A closed plugin that opens again by accident stops the list
     Given the next list opens "gallery"
     When the next list is signed

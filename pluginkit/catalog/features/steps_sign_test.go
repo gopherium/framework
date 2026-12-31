@@ -93,6 +93,16 @@ func (w *signWorld) addLastList(serial int64, openID, closedID string) {
 	w.nextList = newSignableList(serial+10, openID, closedID)
 }
 
+// checkLastStore checks that the last list has the store of version.
+func (w *signWorld) checkLastStore(version string) error {
+	lastList, err := catalog.ReadList(w.lastFile, w.signer.ListKeys)
+	if err != nil {
+		return err
+	}
+	_, err = lastList.Store(version, "linux/amd64")
+	return err
+}
+
 // nextPlugin returns the plugin id of the next list, to change it.
 func (w *signWorld) nextPlugin(id string) (*catalog.Plugin, error) {
 	index := slices.IndexFunc(w.nextList.Plugins, func(plugin catalog.Plugin) bool { return plugin.ID == id })
@@ -211,6 +221,10 @@ func bindSignSteps(sc *godog.ScenarioContext, w *signWorld) {
 	sc.Step(`^the next list opens "([^"]*)"$`, func(id string) error { return w.setClosedReason(id, "") })
 	sc.Step(`^the next list does not name "([^"]*)"$`, w.removePlugin)
 	sc.Step(`^the next list has another checksum for the build of "([^"]*)"$`, w.changeBuild)
+	sc.Step(`^the last list has the store of the version (\S+)$`, w.checkLastStore)
+	sc.Step(`^the next list gives the same store the version (\S+)$`, func(version string) {
+		w.nextList.Stores[0].Version = version
+	})
 	sc.Step(`^the next list has the serial (\d+) and is valid until (\S+)$`, w.setSerialAndExpiry)
 	sc.Step(`^the repository says that "([^"]*)" opens again$`, func(id string) { w.signer.ReopenedIDs = []string{id} })
 	sc.Step(`^the last list did not arrive$`, func() { w.lastFile = nil })
