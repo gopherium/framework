@@ -31,3 +31,8 @@ func TestBuild(t *testing.T) {
 	t.Parallel()
 	runFeature(t, "build.feature", func(sc *godog.ScenarioContext) { bindBuildSteps(sc, &buildWorld{}) })
 }
+
+func TestRules(t *testing.T) {
+	t.Parallel()
+	runFeature(t, "rules.feature", func(sc *godog.ScenarioContext) { bindRulesSteps(sc, newRulesWorld()) })
+}
