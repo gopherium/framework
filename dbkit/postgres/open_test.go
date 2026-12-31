@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/peterldowns/pgtestdb"
 
 	"github.com/gopherium/framework/dbkit"
@@ -492,6 +493,67 @@ func TestOpenAcceptsTheShortestIdleTime(t *testing.T) {
 
 	if got := h.Pool.Config().MaxConnIdleTime; got != time.Nanosecond {
 		t.Errorf("pool idle time = %v, want 1ns", got)
+	}
+}
+
+func TestOpenLeavesTheLockTimeoutAloneByDefault(t *testing.T) {
+	t.Parallel()
+
+	address := openUnreachable(t)
+	h := mustOpen(t, address, openMaxConns)
+	if got, ok := h.Pool.Config().ConnConfig.RuntimeParams["lock_timeout"]; ok {
+		t.Errorf("lock_timeout = %q, want the server default", got)
+	}
+	h = mustOpen(t, address+"&lock_timeout=2s", openMaxConns)
+	if got := h.Pool.Config().ConnConfig.RuntimeParams["lock_timeout"]; got != "2s" {
+		t.Errorf("lock_timeout = %q, want the address setting 2s", got)
+	}
+}
+
+func TestOpenChecksLockTimeoutInMilliseconds(t *testing.T) {
+	t.Parallel()
+
+	const longest = math.MaxInt32 * time.Millisecond
+	for _, wait := range []time.Duration{-1, time.Millisecond - 1, longest + 1} {
+		h, err := postgres.Open(openUnreachable(t), postgres.Options{MaxConns: openMaxConns, LockTimeout: wait})
+		if err == nil {
+			_ = h.Close()
+			t.Errorf("Open() accepted LockTimeout %v", wait)
+		} else if !strings.Contains(err.Error(), "LockTimeout") {
+			t.Errorf("Open() error = %v, want the option name LockTimeout", err)
+		}
+	}
+	for _, wait := range []time.Duration{time.Millisecond, 1500 * time.Microsecond, longest} {
+		h, err := postgres.Open(openUnreachable(t)+"&lock_timeout=2s",
+			postgres.Options{MaxConns: openMaxConns, LockTimeout: wait})
+		if err != nil {
+			t.Fatalf("Open() with LockTimeout %v returned %v", wait, err)
+		}
+		got := h.Pool.Config().ConnConfig.RuntimeParams["lock_timeout"]
+		_ = h.Close()
+		if want := strconv.FormatInt(wait.Milliseconds(), 10); got != want {
+			t.Errorf("lock_timeout = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestLockTimeoutStopsAWaitOnAnotherConnection(t *testing.T) {
+	t.Parallel()
+
+	h, err := postgres.Open(openFresh(t), postgres.Options{MaxConns: openSmallestCap, LockTimeout: openShortWait})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+	classifyMustExec(t, h.DB, classifySchema)
+	classifyHoldRow(t, h.DB)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err = h.Pool.Exec(ctx, "UPDATE classify_locks SET n = n + 1 WHERE id = 1")
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+		t.Errorf("UPDATE error = %v, want PostgreSQL lock timeout (55P03)", err)
 	}
 }
 

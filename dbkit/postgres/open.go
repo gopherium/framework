@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -58,10 +60,16 @@ func (e *PoolSizeSettingError) Unwrap() error {
 	return dbkit.ErrAddress
 }
 
+// maxLockTimeout is the longest lock wait PostgreSQL accepts in milliseconds.
+const maxLockTimeout = math.MaxInt32 * time.Millisecond
+
 // Options configures one PostgreSQL pool. MaxConns is required.
 type Options struct {
 	// MaxConns caps the connections the pool and its database/sql view hold together, from 2 to 2147483647.
 	MaxConns int
+	// LockTimeout caps each wait for a lock, from 1ms to 596h31m23.647s, rounded down to milliseconds.
+	// Zero leaves the address or server setting in place. A positive value overrides the address.
+	LockTimeout time.Duration
 }
 
 // check returns the error for the first option Open refuses.
@@ -71,6 +79,10 @@ func (o Options) check() error {
 		return fmt.Errorf("dbkit: the option MaxConns must be 2 or more, got %d", o.MaxConns)
 	case o.MaxConns > math.MaxInt32:
 		return fmt.Errorf("dbkit: the option MaxConns must be %d or less, got %d", math.MaxInt32, o.MaxConns)
+	case o.LockTimeout != 0 && o.LockTimeout < time.Millisecond:
+		return fmt.Errorf("dbkit: the option LockTimeout must be zero or 1ms or more, got %v", o.LockTimeout)
+	case o.LockTimeout > maxLockTimeout:
+		return fmt.Errorf("dbkit: the option LockTimeout must be %v or less, got %v", maxLockTimeout, o.LockTimeout)
 	}
 	return nil
 }
@@ -98,6 +110,9 @@ func Open(address string, opts Options) (*Handle, error) {
 	config.MaxConns = int32(opts.MaxConns)
 	config.MinConns = 0
 	config.MinIdleConns = 0
+	if opts.LockTimeout > 0 {
+		config.ConnConfig.RuntimeParams["lock_timeout"] = strconv.FormatInt(opts.LockTimeout.Milliseconds(), 10)
+	}
 	pool := must(pgxpool.NewWithConfig(context.Background(), config))
 	return &Handle{Pool: pool, DB: stdlib.OpenDBFromPool(pool)}, nil
 }
