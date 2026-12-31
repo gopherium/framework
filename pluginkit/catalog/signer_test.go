@@ -81,7 +81,11 @@ func TestAListThatFollowsTheLastOneCanBeSigned(t *testing.T) {
 		"the longest validity":       func(list *catalog.List) { list.Expires = january(10).Add(40 * 24 * time.Hour) },
 		"the time of now as serial":  func(list *catalog.List) { list.Serial = january(10).Unix() },
 		"a store of another version": func(list *catalog.List) { list.Stores = append(list.Stores, newestStore) },
-		"a store of a pre-release":   func(list *catalog.List) { list.Stores[0].Version = "0.23.0-rc.1" },
+		"stores of a pre-release and of builds": func(list *catalog.List) {
+			for _, version := range []string{"0.23.0-rc.1", "0.22.0+build.7", "0.23.0-rc.1+build.7"} {
+				list.Stores = append(list.Stores, newStore(version, "linux/amd64"))
+			}
+		},
 		"a build for a new store": func(list *catalog.List) {
 			list.Stores = append(list.Stores, newestStore)
 			version := &list.Plugins[0].Versions[0]
@@ -187,6 +191,8 @@ func TestAWrongStoreStopsTheList(t *testing.T) {
 			[]string{`store "0.22.0" on "linux/arm64"`, "twice"}},
 		{"a store with a letter in its version", func(list *catalog.List) { list.Stores[0].Version = "v0.22.0" },
 			[]string{`store "v0.22.0"`, "version"}},
+		{"a store with nothing after the plus", func(list *catalog.List) { list.Stores[0].Version = "0.22.0+" },
+			[]string{`store "0.22.0+"`, "version"}},
 		{"a store with another sign in its platform", func(list *catalog.List) { list.Stores[0].Platform = "linux-amd64" },
 			[]string{`"linux-amd64"`, "platform"}},
 		{"a store without a checksum", func(list *catalog.List) { list.Stores[1].Checksum = "" },

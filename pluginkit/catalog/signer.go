@@ -15,8 +15,8 @@ import (
 // listedIDPattern matches an id that is safe in a path, those of older rules too.
 var listedIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
-// storeVersionPattern matches a version of a program, such as 0.22.0 or 0.23.0-rc.1.
-var storeVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$`)
+// storeVersionPattern matches a version of a program, such as 0.22.0, 0.23.0-rc.1 or 0.22.0+build.7.
+var storeVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$`)
 
 // platformPattern matches what a program runs on, such as linux/amd64.
 var platformPattern = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9]+$`)
