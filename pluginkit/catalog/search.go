@@ -80,18 +80,30 @@ func hasWords(starts, words []string) bool {
 func wordStarts(text string) []string {
 	var starts []string
 	for word := range strings.FieldsFuncSeq(text, isSeparator) {
+		starts = append(starts, strings.ToLower(word))
 		var previous rune
 		for i, r := range word {
-			next, _ := utf8.DecodeRuneInString(word[i+utf8.RuneLen(r):])
-			isInsideCapitals := unicode.IsUpper(previous) && !unicode.IsLower(next)
-			isWordStart := unicode.IsUpper(r) && !isInsideCapitals
-			if i == 0 || isWordStart {
+			isCapitalInside := i > 0 && unicode.IsUpper(r)
+			if isCapitalInside && (capital{previous, word[i+utf8.RuneLen(r):]}).isWordStart() {
 				starts = append(starts, strings.ToLower(word[i:]))
 			}
 			previous = r
 		}
 	}
 	return starts
+}
+
+// capital is a capital inside a word, with the character before it and the text after it.
+type capital struct {
+	previous rune
+	nextText string
+}
+
+// isWordStart reports whether a word starts at the capital, as at the S in HTTPServer but not at the D in IDs.
+func (c capital) isWordStart() bool {
+	next, size := utf8.DecodeRuneInString(c.nextText)
+	afterNext, _ := utf8.DecodeRuneInString(c.nextText[size:])
+	return !unicode.IsUpper(c.previous) || unicode.IsLower(next) && unicode.IsLower(afterNext)
 }
 
 // wordsOf returns the words of text in lower case.
