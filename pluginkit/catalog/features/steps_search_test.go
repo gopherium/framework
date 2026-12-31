@@ -3,6 +3,7 @@
 package features_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -36,6 +37,15 @@ func (w *searchWorld) closePlugin(id, reason string) {
 	}
 }
 
+// checkNoBuild checks that the listed plugin id has no build for a program.
+func (w *searchWorld) checkNoBuild(id string) error {
+	_, _, err := w.list.NewestBuild(id, hexChecksum("store"))
+	if !errors.Is(err, catalog.ErrNoFittingVersion) {
+		return fmt.Errorf("the program gets the error %w, want %w", err, catalog.ErrNoFittingVersion)
+	}
+	return nil
+}
+
 // checkPlugins checks that the person sees the plugins whose ids are in quotes, in that order.
 func (w *searchWorld) checkPlugins(quotedIDs string) error {
 	var got, want []string
@@ -55,6 +65,7 @@ func (w *searchWorld) checkPlugins(quotedIDs string) error {
 func bindSearchSteps(sc *godog.ScenarioContext, w *searchWorld) {
 	sc.Step(`^a list with the plugins$`, w.addPlugins)
 	sc.Step(`^"([^"]*)" was closed because "([^"]*)"$`, w.closePlugin)
+	sc.Step(`^"([^"]*)" has no build for the program$`, w.checkNoBuild)
 	sc.Step(`^a person searches for "([^"]*)"$`, func(search string) {
 		w.plugins = w.list.Search(catalog.Query{Search: search})
 	})

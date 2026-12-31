@@ -26,7 +26,7 @@ type match struct {
 	lowerName string
 }
 
-// Search returns the open plugins that match query, the nearest first and those as near by name, then by id.
+// Search returns the open plugins that match query, those without a build too, the nearest first, then by name and id.
 func (l *List) Search(query Query) []Plugin {
 	words := wordsOf(query.Search)
 	phrase, searchWords := strings.Join(words, " "), uniqueWords(words)

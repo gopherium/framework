@@ -1,7 +1,8 @@
 Feature: Searching the plugins of a list
   A person looks for a plugin by its name, its author or what it does.
   Each word of the search has to start a word of the plugin. The nearest
-  plugin comes first. A plugin that was closed never shows.
+  plugin comes first. A plugin that was closed never shows. One that has
+  no build for the program does, so that people learn that it exists.
 
   Background:
     Given a list with the plugins
@@ -41,6 +42,11 @@ Feature: Searching the plugins of a list
   Scenario: An empty search shows every open plugin by its name
     When a person searches for ""
     Then they see "alarms", "events", "bookings", "guest-list", "tree", "songs" and "shop" in that order
+
+  Scenario: A plugin without a build for the program is found
+    Given "shop" has no build for the program
+    When a person searches for "woocommerce"
+    Then they see "shop"
 
   Scenario: The plugins of one author are found
     When a person looks for the author "maria perez"

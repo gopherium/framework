@@ -106,6 +106,9 @@ func TestAListThatFollowsTheLastOneCanBeSigned(t *testing.T) {
 				newVersion("events", "0.0.3", january(10), list.Stores...),
 			}, list.Plugins[0].Versions...)
 		},
+		"no build for any store": func(list *catalog.List) {
+			list.Plugins[0].Versions = []catalog.PluginVersion{newVersion("events", "0.0.2", january(4))}
+		},
 		"no old version": func(list *catalog.List) { list.Plugins[0].Versions = list.Plugins[0].Versions[:1] },
 		"a new plugin": func(list *catalog.List) {
 			plugin := newPlugin("photos", "Photos")

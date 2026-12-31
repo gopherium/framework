@@ -23,7 +23,7 @@ var storeVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-
 // platformPattern matches what a program runs on, such as linux/amd64.
 var platformPattern = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9]+$`)
 
-// Signer checks and signs the files of one repository. An empty Signer signs no list.
+// Signer checks and signs the files of one repository, a list against the last one alone. An empty one signs nothing.
 type Signer struct {
 	// ListKeys are the public keys that the programs trust to sign a list.
 	ListKeys []ed25519.PublicKey
