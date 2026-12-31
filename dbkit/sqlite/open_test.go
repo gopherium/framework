@@ -5,6 +5,7 @@ package sqlite_test
 import (
 	"database/sql"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -109,6 +110,9 @@ func TestMissingFileIsRefusedWithoutCreate(t *testing.T) {
 	want := "dbkit: the database file " + path + " does not exist, pass Create to make it"
 	if err == nil || err.Error() != want || db != nil {
 		t.Errorf("Open() = %v, %v, want nil and %q", db, err, want)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Open() error = %v, want an error marked ErrNotExist", err)
 	}
 	mustNotExist(t, path)
 

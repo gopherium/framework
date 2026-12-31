@@ -203,6 +203,9 @@ func TestOpenRefusesALinkToAMissingFile(t *testing.T) {
 	if err == nil || err.Error() != want || db != nil {
 		t.Errorf("Open() = %v, %v, want nil and %q", db, err, want)
 	}
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Open() error = %v, want an error not marked ErrNotExist", err)
+	}
 	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Stat(%s) error = %v, want the target absent", target, err)
 	}

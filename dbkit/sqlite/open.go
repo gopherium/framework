@@ -198,6 +198,21 @@ func isLink(info fs.FileInfo, lstatErr error) bool {
 	return lstatErr == nil && info.Mode()&fs.ModeSymlink != 0
 }
 
+// missingFileError reports a database file that is missing without Create.
+type missingFileError struct {
+	path string
+}
+
+// Error returns the path of the missing file and the advice to pass Create.
+func (e *missingFileError) Error() string {
+	return fmt.Sprintf("dbkit: the database file %s does not exist, pass Create to make it", e.path)
+}
+
+// Unwrap returns fs.ErrNotExist.
+func (e *missingFileError) Unwrap() error {
+	return fs.ErrNotExist
+}
+
 // checkFile returns the error for a database file that is missing without create, or that cannot be read.
 func checkFile(path string, create bool) error {
 	_, err := os.Stat(path)
@@ -205,7 +220,7 @@ func checkFile(path string, create bool) error {
 	case err == nil, create && errors.Is(err, fs.ErrNotExist):
 		return nil
 	case errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("dbkit: the database file %s does not exist, pass Create to make it", path)
+		return &missingFileError{path: path}
 	default:
 		return fmt.Errorf("dbkit: check the database file: %w", err)
 	}

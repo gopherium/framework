@@ -17,6 +17,7 @@ Releases of this module are tagged `dbkit/sqlite/vX.Y.Z`.
 ### Changed
 
 - The module needs Go 1.27.5.
+- The error of `Open` for a missing database file without `Create` matches `fs.ErrNotExist`.
 
 ## [0.5.0] - 2026-12-01
 
