@@ -154,27 +154,27 @@ func narrow(top int64, bounds []Bound) limits {
 
 // duration reads value as a duration within l.
 func (l limits) duration(value string) (time.Duration, error) {
-	read, err := time.ParseDuration(value)
+	duration, err := time.ParseDuration(value)
 	if err != nil {
 		return 0, complaint("must be a duration like 30s", value)
 	}
-	if err = l.judge(int64(read), false, value, durationText); err != nil {
+	if err = l.checkRange(int64(duration), false, value, durationText); err != nil {
 		return 0, err
 	}
-	if l.wholeMs && read%time.Millisecond != 0 {
+	if l.wholeMs && duration%time.Millisecond != 0 {
 		return 0, complaint("must be a whole number of milliseconds", value)
 	}
-	return read, nil
+	return duration, nil
 }
 
 // whole reads value as a whole number within l.
 func (l limits) whole(value string) (int, error) {
-	read, err := strconv.ParseInt(value, 10, 0)
-	overflowed := errors.Is(err, strconv.ErrRange)
-	if err != nil && !overflowed {
+	number, err := strconv.ParseInt(value, 10, 0)
+	isOverflow := errors.Is(err, strconv.ErrRange)
+	if err != nil && !isOverflow {
 		return 0, complaint("must be a whole number", value)
 	}
-	return int(read), l.judge(read, overflowed, value, wholeText)
+	return int(number), l.checkRange(number, isOverflow, value, wholeText)
 }
 
 // counts reads value as whole numbers within l split by commas, each above the one before.
@@ -205,17 +205,17 @@ func (l limits) span() string {
 	return fmt.Sprintf("must list from %d to %d numbers", l.fewest, l.most)
 }
 
-// judge refuses a value n that falls outside l or that overflowed past the ceiling.
-func (l limits) judge(n int64, overflowed bool, value string, show func(int64) string) error {
+// checkRange rejects a value n that falls outside l or that overflowed past the ceiling.
+func (l limits) checkRange(n int64, isOverflow bool, value string, format func(int64) string) error {
 	switch {
 	case l.lowest > 0 && n < l.lowest:
-		return complaint("must stand at or above "+show(l.lowest), value)
+		return complaint("must stand at or above "+format(l.lowest), value)
 	case n <= 0 && !l.allowZero:
 		return complaint("must stand above zero", value)
 	case n < 0:
 		return complaint("must not be negative", value)
-	case n > l.highest || overflowed:
-		return complaint("must stand at or below "+show(l.highest), value)
+	case n > l.highest || isOverflow:
+		return complaint("must stand at or below "+format(l.highest), value)
 	}
 	return nil
 }
