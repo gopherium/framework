@@ -4,6 +4,7 @@ package sqlite_test
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"os"
@@ -31,6 +32,17 @@ func skipUnlessModesApply(t *testing.T) {
 	}
 	if err := os.WriteFile(path, nil, 0o400); err == nil {
 		t.Skip("this process writes to a file and a folder of any mode")
+	}
+}
+
+// mustRejectOpen fails the test unless db and err, which Open returned, are no handle and the error want.
+func mustRejectOpen(t *testing.T, db *sql.DB, err error, want string) {
+	t.Helper()
+	if err == nil || err.Error() != want {
+		t.Errorf("Open() error = %v, want %q", err, want)
+	}
+	if db != nil {
+		t.Errorf("Open() db = %v, want nil", db)
 	}
 }
 
@@ -117,10 +129,7 @@ func TestOpenRejectsAFolder(t *testing.T) {
 
 	db, err := sqlite.Open("sqlite:"+folder, testOptions())
 
-	want := "dbkit: the database path " + folder + " is a folder, not a database file"
-	if err == nil || err.Error() != want || db != nil {
-		t.Errorf("Open() = %v, %v, want nil and %q", db, err, want)
-	}
+	mustRejectOpen(t, db, err, "dbkit: the database path "+folder+" is a folder, not a database file")
 }
 
 func TestOpenRejectsAPathItCannotWrite(t *testing.T) {
@@ -159,8 +168,9 @@ func TestOpenRejectsAPathItCannotWrite(t *testing.T) {
 
 			db, err := sqlite.Open("sqlite:"+path, testOptions())
 
-			if !errors.Is(err, fs.ErrPermission) || err.Error() != want || db != nil {
-				t.Errorf("Open() = %v, %v, want nil and %q", db, err, want)
+			mustRejectOpen(t, db, err, want)
+			if !errors.Is(err, fs.ErrPermission) {
+				t.Errorf("Open() error = %v, want a match of fs.ErrPermission", err)
 			}
 			if namesAfter := fileNames(t, folder); !slices.Equal(namesAfter, namesBefore) {
 				t.Errorf("files after Open() = %q, want %q", namesAfter, namesBefore)

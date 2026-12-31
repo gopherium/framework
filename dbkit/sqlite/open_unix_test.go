@@ -23,9 +23,6 @@ func TestOpenRejectsAPathThatIsNotARegularFile(t *testing.T) {
 	for _, path := range []string{pipe, os.DevNull} {
 		db, err := sqlite.Open("sqlite:"+path, testOptions())
 
-		want := "dbkit: the database path " + path + " is not a regular file"
-		if err == nil || err.Error() != want || db != nil {
-			t.Errorf("Open() = %v, %v, want nil and %q", db, err, want)
-		}
+		mustRejectOpen(t, db, err, "dbkit: the database path "+path+" is not a regular file")
 	}
 }

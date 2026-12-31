@@ -1288,8 +1288,11 @@ func TestSnapshotReturnsTheOpenErrorAsItIs(t *testing.T) {
 	got, err := snapshotOf(mustOpen(t, address, testOptions())).Snapshot(t.Context(), filepath.Join(folder, "copy.db"))
 
 	want := "dbkit: open the database file " + path + ": file is not a database (26)"
-	if err == nil || err.Error() != want || got != (dbkit.Snapshot{}) {
-		t.Errorf("Snapshot() = %+v, %v, want no snapshot and %q", got, err, want)
+	if err == nil || err.Error() != want {
+		t.Errorf("Snapshot() error = %v, want %q", err, want)
+	}
+	if got != (dbkit.Snapshot{}) {
+		t.Errorf("Snapshot() = %+v, want no snapshot", got)
 	}
 	snapshotMustBeEmpty(t, folder)
 }
