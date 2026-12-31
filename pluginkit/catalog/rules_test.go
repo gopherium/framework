@@ -118,7 +118,10 @@ func TestAWrongDescriptionIsRejected(t *testing.T) {
 
 	for description, wantTexts := range map[string][]string{
 		"":                      {`the description ""`, "no letter"},
-		"\u2800":                {"the description", "no letter"},
+		"\u2800":                {"the description", "no letter", "nobody can see"},
+		"Shows\u2800photos.":    {`the description "Shows\u2800photos."`, "nobody can see"},
+		"Photos\U00013441":      {`the description "Photos\U00013441"`, "nobody can see"},
+		"Photos\ufe0f":          {`the description "Photos\ufe0f"`, "nobody can see"},
 		strings.Repeat("é", 61): {"the description has 61 characters", "at most 60"},
 		"Shows\nphotos.":        {`the description "Shows\nphotos."`, "nobody can see"},
 		"Photos\u3164":          {`the description "Photos\u3164"`, "nobody can see"},

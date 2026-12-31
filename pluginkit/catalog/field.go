@@ -16,6 +16,9 @@ import (
 // checksumPattern matches a SHA-256 in hex.
 var checksumPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// blankSigns are the characters that Unicode counts as printable and draws as nothing, such as the empty Braille cell.
+const blankSigns = "\u2800\U00013441\U00013442\U00016fe4\U0001d159"
+
 // field is one text of a list with the name it has there.
 type field struct {
 	name, text string
@@ -85,9 +88,10 @@ func isHTTPSWithoutUser(address *url.URL) bool {
 	return address.Scheme == "https" && address.Hostname() != "" && address.User == nil
 }
 
-// isInvisible reports whether r does not show, although some of these characters count as letters.
+// isInvisible reports whether r does not show, although some of these characters count as letters or signs.
 func isInvisible(r rune) bool {
-	return !unicode.IsPrint(r) || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
+	return !unicode.IsPrint(r) || strings.ContainsRune(blankSigns, r) ||
+		unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 // lettersAndDigits returns the letters and digits of text in lower case.
