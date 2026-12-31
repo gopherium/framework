@@ -179,9 +179,9 @@ func (s *snapshotter) startCopy(ctx context.Context, target string, live fs.File
 
 // liveFile returns the path and the facts of the main database file of the handle.
 func (s *snapshotter) liveFile(ctx context.Context) (string, fs.FileInfo, error) {
-	var path string
-	if err := s.db.QueryRowContext(ctx, mainPath).Scan(&path); err != nil {
-		return "", nil, fmt.Errorf("dbkit: read the database path: %w", err)
+	path, err := mainFilePath(ctx, s.db)
+	if err != nil {
+		return "", nil, err
 	}
 	info, err := os.Stat(path)
 	if err != nil {

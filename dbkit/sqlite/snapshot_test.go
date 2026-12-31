@@ -1276,6 +1276,24 @@ func TestAFailedPathReadLeavesNoTarget(t *testing.T) {
 	snapshotMustBeEmpty(t, folder)
 }
 
+func TestSnapshotReturnsTheOpenErrorAsItIs(t *testing.T) {
+	t.Parallel()
+
+	address, path := testAddress(t)
+	if err := os.WriteFile(path, []byte("plain text, not a database"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v, want nil", err)
+	}
+	folder := snapshotFolder(t)
+
+	got, err := snapshotOf(mustOpen(t, address, testOptions())).Snapshot(t.Context(), filepath.Join(folder, "copy.db"))
+
+	want := "dbkit: open the database file " + path + ": file is not a database (26)"
+	if err == nil || err.Error() != want || got != (dbkit.Snapshot{}) {
+		t.Errorf("Snapshot() = %+v, %v, want no snapshot and %q", got, err, want)
+	}
+	snapshotMustBeEmpty(t, folder)
+}
+
 func TestAFailedCheckpointKeepsTheCopy(t *testing.T) {
 	t.Parallel()
 

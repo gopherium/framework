@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -694,6 +695,22 @@ func TestMigrateReadsThePathOnItsContext(t *testing.T) {
 		t.Errorf("Migrate() error = %v, want %q", err, want)
 	}
 	migrateMustBeUntouched(t, db, path)
+}
+
+func TestMigrateReturnsTheOpenErrorAsItIs(t *testing.T) {
+	t.Parallel()
+
+	address, path := testAddress(t)
+	if err := os.WriteFile(path, []byte("plain text, not a database"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v, want nil", err)
+	}
+
+	err := sqlite.Migrate(t.Context(), mustOpen(t, address, testOptions()), migrateValid())
+
+	want := "dbkit: open the database file " + path + ": file is not a database (26)"
+	if err == nil || err.Error() != want {
+		t.Errorf("Migrate() error = %v, want %q", err, want)
+	}
 }
 
 func TestMigrateNamesTheOwnerInARunnerError(t *testing.T) {
