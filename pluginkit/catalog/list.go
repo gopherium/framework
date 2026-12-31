@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package catalog reads and signs the list of compiled plugins a repository offers.
+// Package catalog reads, searches, checks and signs the list of compiled plugins a repository offers.
 package catalog
 
 import (

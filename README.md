@@ -40,8 +40,8 @@ need and ignore the rest.
 - [`pluginkit`](pluginkit/) migrates, starts and stops the compiled
   plugins of an application, guards their routes, and generates their
   wiring.
-- [`pluginkit/catalog`](pluginkit/catalog/) reads and signs the list of
-  compiled plugins a web address offers.
+- [`pluginkit/catalog`](pluginkit/catalog/) reads, searches, checks and
+  signs the list of compiled plugins a web address offers.
 - [`pluginkit/graphwire`](pluginkit/graphwire/) generates the GraphQL
   resolver root of an application from the schemas of its plugins.
 - [`pluginkit/link`](pluginkit/link/) links compiled plugins into a
