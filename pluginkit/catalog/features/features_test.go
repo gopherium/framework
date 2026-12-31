@@ -41,3 +41,8 @@ func TestSign(t *testing.T) {
 	t.Parallel()
 	runFeature(t, "sign.feature", func(sc *godog.ScenarioContext) { bindSignSteps(sc, newSignWorld(t)) })
 }
+
+func TestSearch(t *testing.T) {
+	t.Parallel()
+	runFeature(t, "search.feature", func(sc *godog.ScenarioContext) { bindSearchSteps(sc, &searchWorld{}) })
+}
