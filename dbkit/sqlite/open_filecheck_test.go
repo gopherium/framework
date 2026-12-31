@@ -4,35 +4,22 @@ package sqlite_test
 
 import (
 	"bytes"
-	"database/sql"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/gopherium/framework/dbkit/sqlite"
 )
 
-// wantRefusal fails the test unless Open refused with exactly the want error and no handle.
-func wantRefusal(t *testing.T, db *sql.DB, err error, want string) {
-	t.Helper()
-
-	if err == nil || err.Error() != want {
-		t.Errorf("Open() error = %v, want %q", err, want)
-	}
-	if db != nil {
-		t.Errorf("Open() db = %v, want nil", db)
-	}
-}
-
-// realFolder returns folder with its links resolved, as the folder check names it.
-func realFolder(t *testing.T, folder string) string {
-	t.Helper()
-
-	resolved, err := filepath.EvalSymlinks(folder)
-	if err != nil {
-		t.Fatalf("EvalSymlinks() error = %v, want nil", err)
-	}
-	return resolved
+// rejectedPath is one database path Open rejects.
+type rejectedPath struct {
+	// name names the case.
+	name string
+	// arrange fills folder and returns the database path in it with the error Open returns.
+	arrange func(t *testing.T, folder string) (path, want string)
 }
 
 // skipUnlessModesApply skips the test when this process writes to a file whose mode forbids it, as root does.
@@ -47,6 +34,15 @@ func skipUnlessModesApply(t *testing.T) {
 	}
 }
 
+// mustChmod sets the mode of path and gives the owner every right back when the test ends.
+func mustChmod(t *testing.T, path string, mode fs.FileMode) {
+	t.Helper()
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatalf("Chmod() error = %v, want nil", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
+}
+
 // createDatabase makes a database file with one table in folder and returns its path.
 func createDatabase(t *testing.T, folder string) string {
 	t.Helper()
@@ -59,63 +55,149 @@ func createDatabase(t *testing.T, folder string) string {
 	return path
 }
 
-func TestOpenRefusesAFolder(t *testing.T) {
+// resolvedFolder returns folder with every link in its path resolved.
+func resolvedFolder(t *testing.T, folder string) string {
+	t.Helper()
+	resolvedPath, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		t.Fatalf("EvalSymlinks() error = %v, want nil", err)
+	}
+	return resolvedPath
+}
+
+// fileNames returns the names of the files in folder.
+func fileNames(t *testing.T, folder string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatalf("ReadDir() error = %v, want nil", err)
+	}
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.Name()
+	}
+	return names
+}
+
+// unwritableFile returns an arrange that makes a database file of mode.
+func unwritableFile(mode fs.FileMode) func(*testing.T, string) (string, string) {
+	return func(t *testing.T, folder string) (string, string) {
+		t.Helper()
+		path := createDatabase(t, folder)
+		mustChmod(t, path, mode)
+		return path, "dbkit: this process cannot write the database file " + path + ": permission denied"
+	}
+}
+
+// unwritableFolder returns an arrange that makes a database file and a file per suffix in a folder nobody may write.
+func unwritableFolder(suffixes ...string) func(*testing.T, string) (string, string) {
+	return func(t *testing.T, folder string) (string, string) {
+		t.Helper()
+		path := createDatabase(t, folder)
+		for _, suffix := range suffixes {
+			if err := os.WriteFile(path+suffix, nil, 0o600); err != nil {
+				t.Fatalf("WriteFile() error = %v, want nil", err)
+			}
+		}
+		mustChmod(t, folder, 0o500)
+		return path, unwritableFolderError(resolvedFolder(t, folder), path)
+	}
+}
+
+// unwritableFolderError returns the error of Open for the database file at path when it cannot write folder.
+func unwritableFolderError(folder, path string) string {
+	return "dbkit: this process cannot write the folder " + folder + " of the database file " + path +
+		": permission denied"
+}
+
+func TestOpenRejectsAFolder(t *testing.T) {
 	t.Parallel()
 
 	folder := t.TempDir()
 
 	db, err := sqlite.Open("sqlite:"+folder, testOptions())
 
-	wantRefusal(t, db, err, "dbkit: the database path "+folder+" is a folder, not a database file")
+	want := "dbkit: the database path " + folder + " is a folder, not a database file"
+	if err == nil || err.Error() != want || db != nil {
+		t.Errorf("Open() = %v, %v, want nil and %q", db, err, want)
+	}
 }
 
-func TestOpenRefusesAReadOnlyFile(t *testing.T) {
+func TestOpenRejectsAPathItCannotWrite(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), "site.db")
-	if err := os.WriteFile(path, nil, 0o444); err != nil {
-		t.Fatalf("WriteFile() error = %v, want nil", err)
+	skipUnlessModesApply(t)
+	cases := []rejectedPath{
+		{"a file nobody may write", unwritableFile(0o444)},
+		{"a file only others may write", unwritableFile(0o466)},
+		{"a folder without the logs", unwritableFolder()},
+		{"a folder with only the write-ahead log", unwritableFolder("-wal")},
+		{"a folder with only the shared memory file", unwritableFolder("-shm")},
+		{"a new file", func(t *testing.T, folder string) (string, string) {
+			t.Helper()
+			mustChmod(t, folder, 0o500)
+			path := filepath.Join(folder, "site.db")
+			return path, unwritableFolderError(folder, path)
+		}},
+		{"a link to a file in another folder", func(t *testing.T, folder string) (string, string) {
+			t.Helper()
+			target := t.TempDir()
+			path := filepath.Join(folder, "link.db")
+			if err := os.Symlink(createDatabase(t, target), path); err != nil {
+				t.Fatalf("Symlink() error = %v, want nil", err)
+			}
+			mustChmod(t, target, 0o500)
+			return path, unwritableFolderError(resolvedFolder(t, target), path)
+		}},
 	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			folder := t.TempDir()
+			path, want := tc.arrange(t, folder)
+			namesBefore := fileNames(t, folder)
 
-	db, err := sqlite.Open("sqlite:"+path, testOptions())
+			db, err := sqlite.Open("sqlite:"+path, testOptions())
 
-	wantRefusal(t, db, err, "dbkit: the database file "+path+" is read only")
+			if !errors.Is(err, fs.ErrPermission) || err.Error() != want || db != nil {
+				t.Errorf("Open() = %v, %v, want nil and %q", db, err, want)
+			}
+			if namesAfter := fileNames(t, folder); !slices.Equal(namesAfter, namesBefore) {
+				t.Errorf("files after Open() = %q, want %q", namesAfter, namesBefore)
+			}
+		})
+	}
 }
 
-func TestOpenRefusesAFileInAReadOnlyFolder(t *testing.T) {
+func TestOpenAcceptsAFolderItCannotWriteWithBothLogs(t *testing.T) {
 	t.Parallel()
 
 	folder := t.TempDir()
 	path := filepath.Join(folder, "site.db")
-	db := mustOpen(t, "sqlite:"+path, testOptions())
-	mustPing(t, db)
-	if err := db.Close(); err != nil {
-		t.Fatalf("Close() error = %v, want nil", err)
+	firstDB := mustOpen(t, "sqlite:"+path, testOptions())
+	rulesExec(t, firstDB, "CREATE TABLE filecheck_rows (id INTEGER)")
+	link := filepath.Join(t.TempDir(), "link.db")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatalf("Symlink() error = %v, want nil", err)
 	}
-	if err := os.Chmod(folder, 0o555); err != nil {
-		t.Fatalf("Chmod() error = %v, want nil", err)
+	mustChmod(t, folder, 0o500)
+
+	for _, address := range []string{"sqlite:" + path, "sqlite:" + link} {
+		rulesExec(t, mustOpen(t, address, testOptions()), "INSERT INTO filecheck_rows VALUES (1)")
 	}
-	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
-
-	got, err := sqlite.Open("sqlite:"+path, testOptions())
-
-	wantRefusal(t, got, err, "dbkit: the folder "+realFolder(t, folder)+" of the database file "+path+" is read only")
 }
 
-func TestOpenRefusesToCreateInAReadOnlyFolder(t *testing.T) {
+func TestOpenAcceptsALinkInAFolderItCannotWrite(t *testing.T) {
 	t.Parallel()
 
 	folder := t.TempDir()
-	path := filepath.Join(folder, "site.db")
-	if err := os.Chmod(folder, 0o555); err != nil {
-		t.Fatalf("Chmod() error = %v, want nil", err)
+	link := filepath.Join(folder, "link.db")
+	if err := os.Symlink(createDatabase(t, t.TempDir()), link); err != nil {
+		t.Fatalf("Symlink() error = %v, want nil", err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	mustChmod(t, folder, 0o500)
 
-	db, err := sqlite.Open("sqlite:"+path, testOptions())
-
-	wantRefusal(t, db, err, "dbkit: the folder "+realFolder(t, folder)+" of the database file "+path+" is read only")
-	mustNotExist(t, path)
+	rulesExec(t, mustOpen(t, "sqlite:"+link, testOptions()), "INSERT INTO filecheck_rows VALUES (1)")
 }
 
 func TestOpenAcceptsAnEmptyFile(t *testing.T) {

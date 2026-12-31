@@ -213,46 +213,17 @@ func (e *missingFileError) Unwrap() error {
 	return fs.ErrNotExist
 }
 
-// checkFile returns the error for a database file SQLite cannot use, or for one missing without create.
+// checkFile returns the error for a path that is not a writable file, or for a file missing without create.
 func checkFile(path string, create bool) error {
-	info, err := os.Stat(path)
+	resolvedPath, info, err := resolvedFile(path)
 	switch {
 	case err == nil:
-		return checkUsable(path, info)
+		return checkExistingFile(path, resolvedPath, info)
 	case create && errors.Is(err, fs.ErrNotExist):
-		return checkFolderReadOnly(path)
+		return checkFolderWritable(filepath.Dir(path), path)
 	case errors.Is(err, fs.ErrNotExist):
 		return &missingFileError{path: path}
 	default:
 		return fmt.Errorf("dbkit: check the database file: %w", err)
 	}
-}
-
-// checkUsable returns the error for an existing path SQLite cannot use as its database file.
-func checkUsable(path string, info fs.FileInfo) error {
-	if info.IsDir() {
-		return fmt.Errorf("dbkit: the database path %s is a folder, not a database file", path)
-	}
-	if info.Mode().Perm()&0o222 == 0 || !writable(path) {
-		return fmt.Errorf("dbkit: the database file %s is read only", path)
-	}
-	return checkFolderReadOnly(path)
-}
-
-// checkFolderReadOnly returns the error for a database file whose folder is read only.
-func checkFolderReadOnly(path string) error {
-	folder := filepath.Dir(path)
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		folder = filepath.Dir(resolved)
-	} else if resolved, err := filepath.EvalSymlinks(folder); err == nil {
-		folder = resolved
-	}
-	info, err := os.Stat(folder)
-	if err != nil {
-		return fmt.Errorf("dbkit: check the database file: %w", err)
-	}
-	if info.Mode().Perm()&0o222 == 0 || !writable(folder) {
-		return fmt.Errorf("dbkit: the folder %s of the database file %s is read only", folder, path)
-	}
-	return nil
 }
