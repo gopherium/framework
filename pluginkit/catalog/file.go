@@ -60,24 +60,6 @@ func ReadList(file []byte, keys []ed25519.PublicKey) (*List, error) {
 	return &list.List, nil
 }
 
-// SignList returns the list file of list, signed with key.
-func SignList(list List, key ed25519.PrivateKey) ([]byte, error) {
-	return signContent(listContent{fileHeader: listHeader, List: list}, key)
-}
-
-// SignTimestamp returns the timestamp file, signed with key, that names listFile as the newest one until expires.
-func SignTimestamp(listFile []byte, expires time.Time, key ed25519.PrivateKey) ([]byte, error) {
-	_, content, _ := bytes.Cut(listFile, []byte("\n"))
-	var list listContent
-	if err := decodeContent(content, listHeader, &list); err != nil {
-		return nil, fmt.Errorf("catalog: the list file: %w", err)
-	}
-	return signContent(timestampContent{
-		fileHeader: timestampHeader, Serial: list.Serial, Expires: expires,
-		Size: int64(len(listFile)), Checksum: checksumOf(listFile),
-	}, key)
-}
-
 // signContent returns the file of content: its signature by key in the first line, then content as JSON.
 func signContent(content any, key ed25519.PrivateKey) ([]byte, error) {
 	data, err := json.Marshal(content)

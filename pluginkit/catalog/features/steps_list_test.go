@@ -23,6 +23,7 @@ import (
 	"github.com/cucumber/godog"
 
 	"github.com/gopherium/framework/pluginkit/catalog"
+	"github.com/gopherium/framework/pluginkit/catalog/catalogtest"
 	"github.com/gopherium/framework/pluginkit/catalog/signature"
 )
 
@@ -109,11 +110,9 @@ func (w *repositoryWorld) setTimestampFormat(format string) {
 
 // signFiles returns the files of the repository by path, as the web server sends them.
 func (w *repositoryWorld) signFiles() (map[string][]byte, error) {
-	listFile, err := catalog.SignList(w.list, w.listSigner)
-	if err != nil {
-		return nil, err
-	}
-	timestampFile, err := catalog.SignTimestamp(listFile, w.timestampExpires, w.timestampSigner)
+	listFile := catalogtest.SignList(w.t, w.list, w.listSigner)
+	signer := catalog.Signer{ListKeys: []ed25519.PublicKey{w.listSigner.Public().(ed25519.PublicKey)}}
+	timestampFile, err := signer.SignTimestamp(listFile, w.timestampExpires, w.timestampSigner)
 	if err != nil {
 		return nil, err
 	}

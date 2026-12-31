@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package catalog
+
+import (
+	"crypto/ed25519"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// listedIDPattern matches an id that is safe in a path, those of older rules too.
+var listedIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// storeVersionPattern matches a version of a program, such as 0.22.0 or 0.23.0-rc.1.
+var storeVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$`)
+
+// platformPattern matches what a program runs on, such as linux/amd64.
+var platformPattern = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9]+$`)
+
+// Signer checks and signs the files of one repository. An empty Signer signs no list.
+type Signer struct {
+	// ListKeys are the public keys that the programs trust to sign a list.
+	ListKeys []ed25519.PublicKey
+	// MaxListSize is the most bytes a list file can have.
+	MaxListSize int64
+	// MaxValidity is the longest time from now to the expiry of a list.
+	MaxValidity time.Duration
+	// ReopenedIDs are the plugins that were closed in the last list and are open in the next one.
+	ReopenedIDs []string
+}
+
+// CheckList returns every mistake in list, which follows the list file lastFile, or no file when it is the first list.
+func (s Signer) CheckList(list List, lastFile []byte, now time.Time) error {
+	lastList, err := s.readLastList(lastFile)
+	if err != nil {
+		return err
+	}
+	err = errors.Join(
+		s.checkSerialAndExpiry(list, lastList.Serial, now), checkFirstList(list, lastFile), checkStores(list.Stores),
+		checkPlugins(list, lastList.Plugins, now), s.checkLastPlugins(list.Plugins, lastList.Plugins),
+		s.checkReopenedIDs(list.Plugins, lastList.Plugins),
+	)
+	if err != nil {
+		return fmt.Errorf("catalog: the list cannot be signed:\n%w", err)
+	}
+	return nil
+}
+
+// SignList returns the list file of list, signed with key, once CheckList finds no mistake and a program can read it.
+func (s Signer) SignList(list List, lastFile []byte, now time.Time, key ed25519.PrivateKey) ([]byte, error) {
+	if err := s.CheckList(list, lastFile, now); err != nil {
+		return nil, err
+	}
+	file, err := signContent(listContent{fileHeader: listHeader, List: list}, key)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(file)) > s.MaxListSize {
+		return nil, fmt.Errorf("catalog: the list file has %d bytes, and can have at most %d bytes", len(file), s.MaxListSize)
+	}
+	if _, err := ReadList(file, s.ListKeys); err != nil {
+		return nil, err
+	}
+	return file, nil
+}
+
+// SignTimestamp returns the timestamp file, signed with key, that names listFile as the newest one until expires.
+func (s Signer) SignTimestamp(listFile []byte, expires time.Time, key ed25519.PrivateKey) ([]byte, error) {
+	list, err := ReadList(listFile, s.ListKeys)
+	if err != nil {
+		return nil, err
+	}
+	return signContent(timestampContent{
+		fileHeader: timestampHeader, Serial: list.Serial, Expires: expires,
+		Size: int64(len(listFile)), Checksum: checksumOf(listFile),
+	}, key)
+}
+
+// readLastList returns the list of lastFile, or an empty one for no file.
+func (s Signer) readLastList(lastFile []byte) (List, error) {
+	if len(lastFile) == 0 {
+		return List{}, nil
+	}
+	var lastList listContent
+	if err := readSignedFile(lastFile, s.ListKeys, listHeader, &lastList); err != nil {
+		return List{}, fmt.Errorf("catalog: the last list file: %w", err)
+	}
+	return lastList.List, nil
+}
+
+// checkSerialAndExpiry returns an error for a serial no program or later list could use, and for a wrong expiry.
+func (s Signer) checkSerialAndExpiry(list List, lastSerial int64, now time.Time) error {
+	errs := []error{checkExpiry(list.Expires, now)}
+	if list.Serial <= lastSerial {
+		errs = append(errs, fmt.Errorf("the serial %d has to be above %d, the one of the last list", list.Serial, lastSerial))
+	}
+	if list.Serial > now.Unix() {
+		errs = append(errs, fmt.Errorf("the serial %d has to be at most %d, the Unix time of now", list.Serial, now.Unix()))
+	}
+	if latest := now.Add(s.MaxValidity); list.Expires.After(latest) {
+		errs = append(errs, fmt.Errorf("the expiry %s has to be at most %s",
+			list.Expires.UTC().Format(time.RFC3339), latest.UTC().Format(time.RFC3339)))
+	}
+	return errors.Join(errs...)
+}
+
+// checkFirstList returns an error for a list with plugins that has no lastFile before it.
+func checkFirstList(list List, lastFile []byte) error {
+	if len(lastFile) == 0 && len(list.Plugins) > 0 {
+		return errors.New("there is no last list file, and the first list of a repository can name no plugin")
+	}
+	return nil
+}
+
+// checkStores returns what is wrong with each of stores.
+func checkStores(stores []Store) error {
+	var errs []error
+	for i, store := range stores {
+		var onceErr error
+		if slices.ContainsFunc(stores[:i], func(other Store) bool {
+			return other.Checksum == store.Checksum || other.Version == store.Version && other.Platform == store.Platform
+		}) {
+			onceErr = errors.New("it is there twice")
+		}
+		errs = append(errs, labelErrors(fmt.Sprintf("the store %q on %q", store.Version, store.Platform), onceErr,
+			checkVersionAndPlatform(store), field{"checksum", store.Checksum}.checkChecksum(), checkArchive(store.Archive)))
+	}
+	return errors.Join(errs...)
+}
+
+// checkVersionAndPlatform returns an error when no program could name the version and the platform of store.
+func checkVersionAndPlatform(store Store) error {
+	if storeVersionPattern.MatchString(store.Version) && platformPattern.MatchString(store.Platform) {
+		return nil
+	}
+	return errors.New("it has to have a version such as 0.22.0 and a platform such as linux/amd64")
+}
+
+// checkPlugins returns what is wrong with each plugin of list, which has the stores of its builds, after lastPlugins.
+func checkPlugins(list List, lastPlugins []Plugin, now time.Time) error {
+	var errs []error
+	for i, plugin := range list.Plugins {
+		pluginErrs := []error{checkVersions(plugin)}
+		if !listedIDPattern.MatchString(plugin.ID) {
+			pluginErrs = append(pluginErrs, errors.New("its id can only have lower case letters, digits and hyphens, "+
+				"and has to start with a letter"))
+		}
+		if pluginOf(list.Plugins[:i], plugin.ID).ID != "" {
+			pluginErrs = append(pluginErrs, errors.New("it is there twice"))
+		}
+		lastPlugin := pluginOf(lastPlugins, plugin.ID)
+		for _, pluginVersion := range plugin.Versions {
+			lastVersion := versionOf(lastPlugin, pluginVersion.Version)
+			pluginErrs = append(pluginErrs, labelErrors(fmt.Sprintf("the version %q", pluginVersion.Version),
+				checkPublishedAt(pluginVersion.PublishedAt, lastVersion.PublishedAt, now),
+				checkBuilds(pluginVersion.Builds, lastVersion.Builds, list.Stores)))
+		}
+		errs = append(errs, labelErrors(fmt.Sprintf("the plugin %q", plugin.ID), pluginErrs...))
+	}
+	return errors.Join(errs...)
+}
+
+// versionOf returns version of plugin, or an empty one.
+func versionOf(plugin Plugin, version string) PluginVersion {
+	index := slices.IndexFunc(plugin.Versions, func(pluginVersion PluginVersion) bool {
+		return pluginVersion.Version == version
+	})
+	if index < 0 {
+		return PluginVersion{}
+	}
+	return plugin.Versions[index]
+}
+
+// checkPublishedAt returns an error when publishedAt is empty, ahead of now, or not the one the last list has.
+func checkPublishedAt(publishedAt, lastPublishedAt, now time.Time) error {
+	switch {
+	case publishedAt.IsZero():
+		return errors.New("it has no published_at")
+	case publishedAt.After(now):
+		return fmt.Errorf("its published_at %s is in the future", publishedAt.UTC().Format(time.RFC3339))
+	case !lastPublishedAt.IsZero() && !publishedAt.Equal(lastPublishedAt):
+		return fmt.Errorf("its published_at is %s, and has to stay %s as in the last list",
+			publishedAt.UTC().Format(time.RFC3339), lastPublishedAt.UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+// checkBuilds returns what is wrong with each of builds, which are for stores and were lastBuilds in the last list.
+func checkBuilds(builds, lastBuilds []Build, stores []Store) error {
+	var errs []error
+	for i, build := range builds {
+		buildErrs := []error{field{"checksum", build.Checksum}.checkChecksum(), checkArchive(build.Archive)}
+		isForSameStore := func(other Build) bool { return other.StoreChecksum == build.StoreChecksum }
+		if !slices.ContainsFunc(stores, func(store Store) bool { return store.Checksum == build.StoreChecksum }) {
+			buildErrs = append(buildErrs, errors.New("the list has no such store"))
+		}
+		if slices.ContainsFunc(builds[:i], isForSameStore) {
+			buildErrs = append(buildErrs, errors.New("it is there twice"))
+		}
+		index := slices.IndexFunc(lastBuilds, isForSameStore)
+		if index >= 0 && lastBuilds[index].Checksum != build.Checksum {
+			buildErrs = append(buildErrs, fmt.Errorf("its checksum is %.12q, and has to stay %.12q as in the last list",
+				build.Checksum, lastBuilds[index].Checksum))
+		}
+		errs = append(errs, labelErrors(fmt.Sprintf("the build for the store %.12q", build.StoreChecksum), buildErrs...))
+	}
+	return errors.Join(errs...)
+}
+
+// checkArchive returns what keeps a program from downloading archive and checking it.
+func checkArchive(archive Archive) error {
+	errs := []error{
+		field{"archive.url", archive.URL}.checkURL(), field{"archive.checksum", archive.Checksum}.checkChecksum(),
+	}
+	if archive.Size <= 0 {
+		errs = append(errs, errors.New("the archive.size has to be above zero"))
+	}
+	if archive.UnpackedSize <= 0 {
+		errs = append(errs, errors.New("the archive.unpacked_size has to be above zero"))
+	}
+	return errors.Join(errs...)
+}
+
+// checkLastPlugins returns an error for each of lastPlugins that is missing in plugins, or opens again by accident.
+func (s Signer) checkLastPlugins(plugins, lastPlugins []Plugin) error {
+	var errs []error
+	for _, lastPlugin := range lastPlugins {
+		plugin := pluginOf(plugins, lastPlugin.ID)
+		switch {
+		case plugin.ID == "":
+			errs = append(errs, fmt.Errorf("the plugin %q is missing, and has to stay on the list with a closed_reason",
+				lastPlugin.ID))
+		case lastPlugin.ClosedReason != "" && plugin.ClosedReason == "" && !slices.Contains(s.ReopenedIDs, plugin.ID):
+			errs = append(errs, fmt.Errorf("the plugin %q was closed, and only opens again with its id in ReopenedIDs: %s",
+				plugin.ID, lastPlugin.ClosedReason))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// checkReopenedIDs returns an error for each of the ReopenedIDs that is not closed in lastPlugins and open in plugins.
+func (s Signer) checkReopenedIDs(plugins, lastPlugins []Plugin) error {
+	var errs []error
+	for _, id := range s.ReopenedIDs {
+		if pluginOf(lastPlugins, id).ClosedReason == "" || pluginOf(plugins, id).ClosedReason != "" {
+			errs = append(errs, fmt.Errorf("the id %q in ReopenedIDs has to be closed in the last list and open now", id))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// labelErrors returns errs as one error with label in front of each line, or nil when each of errs is nil.
+func labelErrors(label string, errs ...error) error {
+	joinedErr := errors.Join(errs...)
+	if joinedErr == nil {
+		return nil
+	}
+	return errors.New(label + ": " + strings.ReplaceAll(joinedErr.Error(), "\n", "\n"+label+": "))
+}

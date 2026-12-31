@@ -6,11 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
+
+// checksumPattern matches a SHA-256 in hex.
+var checksumPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // field is one text of a list with the name it has there.
 type field struct {
@@ -58,6 +62,14 @@ func (f field) checkURL() error {
 		return nil
 	}
 	return fmt.Errorf("the %s has to be an https address without a user name and a password", f.name)
+}
+
+// checkChecksum returns an error when the text is no SHA-256 in hex.
+func (f field) checkChecksum() error {
+	if checksumPattern.MatchString(f.text) {
+		return nil
+	}
+	return fmt.Errorf("the %s %q has to be 64 lower case hex characters", f.name, f.text)
 }
 
 // isHTTPSWithoutUser reports whether address is an https one with a host, and without a user name and a password.
