@@ -12,13 +12,13 @@ Releases of this module are tagged `dbkit/postgres/vX.Y.Z`.
 
 ### Added
 
-- `PoolSizeSettingError`, whose `Key` names the pool size setting that `Open` refuses in an address.
+- `PoolSizeSettingError`, whose `Key` names the pool size setting that `Open` rejects in an address.
 - `Migrations.StatementsByVersion`, a statement for each SQL migration version, which `Migrate` runs in the version's own transaction.
 
 ### Changed
 
 - The module needs Go 1.27.5.
-- `Open` now refuses a `pool_max_conn_idle_time` of zero or less.
+- **Breaking.** `Open` rejects a `pool_max_conn_idle_time` of zero or less.
 
 ## [0.4.0] - 2026-11-02
 

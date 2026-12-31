@@ -363,7 +363,7 @@ func openSettingForms(t *testing.T, setting string) map[string]string {
 	}
 }
 
-func TestOpenRefusesAPoolKeyInTheAddress(t *testing.T) {
+func TestOpenRejectsAPoolSizeInTheAddress(t *testing.T) {
 	t.Parallel()
 
 	for _, key := range []string{"pool_max_conns", "pool_min_conns", "pool_min_idle_conns"} {
@@ -402,7 +402,7 @@ var (
 	openBelowZero = openDuration{"below zero", "-7391ms"}
 )
 
-func TestOpenRefusesAPoolDurationThatStopsThePool(t *testing.T) {
+func TestOpenRejectsAPoolDurationOutOfRange(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {

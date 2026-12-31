@@ -24,7 +24,7 @@ var (
 	// errLifetime refuses an address that sets pool_max_conn_lifetime to zero or less.
 	errLifetime = fmt.Errorf("%w: the address sets pool_max_conn_lifetime to zero or less, "+
 		"give it a positive duration", dbkit.ErrAddress)
-	// errIdleTime refuses an address that sets pool_max_conn_idle_time to zero or less.
+	// errIdleTime rejects an address that sets pool_max_conn_idle_time to zero or less.
 	errIdleTime = fmt.Errorf("%w: the address sets pool_max_conn_idle_time to zero or less, "+
 		"give it a positive duration", dbkit.ErrAddress)
 	// errJitter refuses an address that sets pool_max_conn_lifetime_jitter below zero.
@@ -41,14 +41,13 @@ var poolSizeKeys = []string{"pool_max_conns", "pool_min_conns", "pool_min_idle_c
 // pingTimeoutKey is the pool setting pgx 5.10 sends to the server as a runtime parameter.
 const pingTimeoutKey = "pool_ping_timeout"
 
-// PoolSizeSettingError reports a pool size setting that Open refuses in an address.
-// Use errors.As to read the key and give advice specific to the application.
+// PoolSizeSettingError reports a pool size setting Open rejects in an address.
 type PoolSizeSettingError struct {
 	// Key is pool_max_conns, pool_min_conns or pool_min_idle_conns.
 	Key string
 }
 
-// Error names the refused setting and explains how Open sizes the pool.
+// Error returns the rejected setting and the option that sizes the pool.
 func (e *PoolSizeSettingError) Error() string {
 	return fmt.Sprintf("%v: the address sets %s, Options.MaxConns sets the cap and the pool opens no idle connection",
 		dbkit.ErrAddress, e.Key)
@@ -85,7 +84,6 @@ type Handle struct {
 }
 
 // Open returns a handle on the PostgreSQL database of address, capped at opts.MaxConns, and connects to nothing.
-// If the address sets a pool size, Open returns a *[PoolSizeSettingError] naming the setting.
 func Open(address string, opts Options) (*Handle, error) {
 	if err := opts.check(); err != nil {
 		return nil, err
@@ -136,7 +134,7 @@ func checkPoolKeys(params map[string]string) error {
 	return nil
 }
 
-// checkDurations returns the error for the first pool duration of config that stops the pool.
+// checkDurations returns the error for the first pool duration of config that is out of range.
 func checkDurations(config *pgxpool.Config) error {
 	switch {
 	case config.HealthCheckPeriod <= 0:
