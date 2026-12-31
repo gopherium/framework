@@ -485,6 +485,16 @@ func TestOpenPassesTheOtherPoolSettingsToPgx(t *testing.T) {
 	}
 }
 
+func TestOpenAcceptsTheShortestIdleTime(t *testing.T) {
+	t.Parallel()
+
+	h := mustOpen(t, openUnreachable(t)+"&pool_max_conn_idle_time=1ns", openMaxConns)
+
+	if got := h.Pool.Config().MaxConnIdleTime; got != time.Nanosecond {
+		t.Errorf("pool idle time = %v, want 1ns", got)
+	}
+}
+
 func TestBothViewsShareTheCap(t *testing.T) {
 	t.Parallel()
 
