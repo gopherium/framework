@@ -95,7 +95,11 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 		return nil, err
 	}
 	if err := c.optimize(ctx, conn.(driver.ExecerContext)); err != nil {
-		return nil, &openError{path: c.path, err: errors.Join(err, conn.Close())}
+		err = errors.Join(err, conn.Close())
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, &openError{path: c.path, err: err}
 	}
 	return seam.Wrap(c.path, conn), nil
 }

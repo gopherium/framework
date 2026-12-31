@@ -567,6 +567,27 @@ func TestAFailedStepClosesTheConnection(t *testing.T) {
 	}
 }
 
+func TestAnEndedContextKeepsTheStepErrorAsItIs(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	fake := &internalConn{fail: map[string]error{internalOptimize: context.Canceled}, after: func(query string) {
+		if query == internalOptimize {
+			cancel()
+		}
+	}}
+	c, _ := internalConnector(fake, nil)
+
+	_, err := c.Connect(ctx)
+
+	if !errors.Is(err, context.Canceled) || err.Error() != context.Canceled.Error() {
+		t.Errorf("Connect() error = %v, want only %q", err, context.Canceled)
+	}
+	if !fake.closed {
+		t.Errorf("closed = %v, want the connection closed", fake.closed)
+	}
+}
+
 func TestAFailedCloseJoinsTheStepError(t *testing.T) {
 	t.Parallel()
 
