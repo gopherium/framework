@@ -114,8 +114,7 @@ type limits struct {
 // Bound narrows what a Count, Counts or Duration setting accepts, each reader ignoring a bound made for another.
 type Bound func(*limits)
 
-// AtLeast refuses a value below lowest, in nanoseconds for a Duration.
-// A positive floor rules out zero even with AllowZero. A nonpositive floor leaves the default in place.
+// AtLeast rejects a value below lowest, in nanoseconds for a Duration.
 func AtLeast(lowest int64) Bound {
 	return func(l *limits) { l.lowest = max(l.lowest, lowest) }
 }
@@ -125,7 +124,7 @@ func AtMost(highest int64) Bound {
 	return func(l *limits) { l.highest = min(l.highest, highest) }
 }
 
-// AllowZero accepts zero beside the values above it.
+// AllowZero accepts zero beside the values the setting accepts without it.
 func AllowZero() Bound {
 	return func(l *limits) { l.allowZero = true }
 }
@@ -208,16 +207,36 @@ func (l limits) span() string {
 // checkRange rejects a value n that falls outside l or that overflowed past the ceiling.
 func (l limits) checkRange(n int64, isOverflow bool, value string, format func(int64) string) error {
 	switch {
-	case l.lowest > 0 && n < l.lowest:
-		return complaint("must stand at or above "+format(l.lowest), value)
-	case n <= 0 && !l.allowZero:
-		return complaint("must stand above zero", value)
-	case n < 0:
-		return complaint("must not be negative", value)
+	case l.isTooLow(n):
+		return complaint(l.tooLowText(format), value)
 	case n > l.highest || isOverflow:
 		return complaint("must stand at or below "+format(l.highest), value)
 	}
 	return nil
+}
+
+// isTooLow reports whether l rejects n for standing too low.
+func (l limits) isTooLow(n int64) bool {
+	switch {
+	case n < 0:
+		return true
+	case n == 0:
+		return !l.allowZero
+	}
+	return n < l.lowest
+}
+
+// tooLowText says what a value that is too low for l must be.
+func (l limits) tooLowText(format func(int64) string) string {
+	switch {
+	case l.lowest > 0 && l.allowZero:
+		return "must be zero or stand at or above " + format(l.lowest)
+	case l.lowest > 0:
+		return "must stand at or above " + format(l.lowest)
+	case l.allowZero:
+		return "must not be negative"
+	}
+	return "must stand above zero"
 }
 
 // settings returns the program's settings with a reader that is never nil.
