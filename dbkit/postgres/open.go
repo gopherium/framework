@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -111,7 +112,14 @@ func Open(address string, opts Options) (*Handle, error) {
 	config.MinConns = 0
 	config.MinIdleConns = 0
 	if opts.LockTimeout > 0 {
-		config.ConnConfig.RuntimeParams["lock_timeout"] = strconv.FormatInt(opts.LockTimeout.Milliseconds(), 10)
+		// pgx preserves the spelling of startup parameters, but PostgreSQL ignores case.
+		params := config.ConnConfig.RuntimeParams
+		for key := range params {
+			if strings.EqualFold(key, "lock_timeout") {
+				delete(params, key)
+			}
+		}
+		params["lock_timeout"] = strconv.FormatInt(opts.LockTimeout.Milliseconds(), 10)
 	}
 	pool := must(pgxpool.NewWithConfig(context.Background(), config))
 	return &Handle{Pool: pool, DB: stdlib.OpenDBFromPool(pool)}, nil

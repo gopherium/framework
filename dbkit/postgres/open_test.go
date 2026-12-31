@@ -504,9 +504,30 @@ func TestOpenLeavesTheLockTimeoutAloneByDefault(t *testing.T) {
 	if got, ok := h.Pool.Config().ConnConfig.RuntimeParams["lock_timeout"]; ok {
 		t.Errorf("lock_timeout = %q, want the server default", got)
 	}
-	h = mustOpen(t, address+"&lock_timeout=2s", openMaxConns)
-	if got := h.Pool.Config().ConnConfig.RuntimeParams["lock_timeout"]; got != "2s" {
-		t.Errorf("lock_timeout = %q, want the address setting 2s", got)
+	for _, key := range []string{"lock_timeout", "LOCK_TIMEOUT"} {
+		h = mustOpen(t, address+"&"+key+"=2s", openMaxConns)
+		if got := h.Pool.Config().ConnConfig.RuntimeParams[key]; got != "2s" {
+			t.Errorf("%s = %q, want the address setting 2s", key, got)
+		}
+	}
+}
+
+func TestLockTimeoutOverridesTheAddressRegardlessOfCase(t *testing.T) {
+	t.Parallel()
+
+	address := openUnreachable(t) + "&LOCK_TIMEOUT=0&application_name=worker"
+	h, err := postgres.Open(address, postgres.Options{MaxConns: openMaxConns, LockTimeout: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+	params := h.Pool.Config().ConnConfig.RuntimeParams
+	if _, found := params["LOCK_TIMEOUT"]; found {
+		t.Error("the address left a second LOCK_TIMEOUT in the startup parameters")
+	}
+	if params["lock_timeout"] != "50" || params["application_name"] != "worker" {
+		t.Errorf("lock_timeout, application_name = %q, %q, want 50, worker",
+			params["lock_timeout"], params["application_name"])
 	}
 }
 
