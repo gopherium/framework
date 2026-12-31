@@ -51,6 +51,15 @@ type timestampContent struct {
 // ListPath returns where the list file of serial is in a repository, which never changes once it is published.
 func ListPath(serial int64) string { return "v1/lists/" + strconv.FormatInt(serial, 10) + ".txt" }
 
+// ReadList returns the list of file, an expired one too, once one of keys signed it.
+func ReadList(file []byte, keys []ed25519.PublicKey) (*List, error) {
+	var list listContent
+	if err := readSignedFile(file, keys, listHeader, &list); err != nil {
+		return nil, fmt.Errorf("catalog: the list file: %w", err)
+	}
+	return &list.List, nil
+}
+
 // SignList returns the list file of list, signed with key.
 func SignList(list List, key ed25519.PrivateKey) ([]byte, error) {
 	return signContent(listContent{fileHeader: listHeader, List: list}, key)

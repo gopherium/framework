@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package catalog_test
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/gopherium/framework/pluginkit/catalog"
+)
+
+func TestAListFileIsReadWithEveryField(t *testing.T) {
+	t.Parallel()
+
+	const archiveText = `{"url": "https://example.com/a.tar.gz", "size": 71680, "unpacked_size": 217088, "checksum": "c1"}`
+	listFile := signText(`{"type": "list", "format": 1, "serial": 20, "expires": "2027-01-31T00:00:00Z",
+		"stores": [{"version": "0.22.0", "platform": "linux/amd64", "checksum": "c2", "archive": `+archiveText+`}],
+		"plugins": [{
+			"id": "events", "name": "Events", "description": "Takes reservations.",
+			"author": {"name": "Maria Perez", "url": "https://example.com/maria"},
+			"license": "Apache-2.0", "source_url": "https://example.com/maria/events",
+			"closed_reason": "it lets strangers read drafts",
+			"versions": [{"version": "0.0.1", "published_at": "2027-01-01T00:00:00Z",
+				"builds": [{"store_checksum": "c2", "checksum": "c3", "archive": `+archiveText+`}]}]
+		}]}`, listKey)
+
+	list, err := catalog.ReadList(listFile, publicKeys(otherKey, listKey))
+
+	archive := catalog.Archive{URL: "https://example.com/a.tar.gz", Size: 71680, UnpackedSize: 217088, Checksum: "c1"}
+	want := &catalog.List{
+		Serial: 20, Expires: january(31),
+		Stores: []catalog.Store{{Version: "0.22.0", Platform: "linux/amd64", Checksum: "c2", Archive: archive}},
+		Plugins: []catalog.Plugin{{
+			ID: "events", Name: "Events", Description: "Takes reservations.", License: "Apache-2.0",
+			Author:    catalog.Author{Name: "Maria Perez", URL: "https://example.com/maria"},
+			SourceURL: "https://example.com/maria/events", ClosedReason: "it lets strangers read drafts",
+			Versions: []catalog.PluginVersion{{Version: "0.0.1", PublishedAt: january(1),
+				Builds: []catalog.Build{{StoreChecksum: "c2", Checksum: "c3", Archive: archive}}}},
+		}},
+	}
+	if err != nil || !reflect.DeepEqual(list, want) {
+		t.Errorf("ReadList() = %+v, %v, want %+v", list, err, want)
+	}
+}
+
+func TestOnlyASignedListFileIsRead(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		file []byte
+		want string
+	}{
+		{"empty", nil, "signature"},
+		{"signed by another key", signText(`{"type": "list", "format": 1}`, otherKey), "signature"},
+		{"that is a timestamp file", signText(timestampText(t, nil, nil), listKey), `"timestamp"`},
+		{"of a wrong type", signText(`{"type": "list", "format": 1, "stores": 1}`, listKey), "stores"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			list, err := catalog.ReadList(tc.file, publicKeys(listKey))
+
+			if list != nil {
+				t.Errorf("ReadList() = %+v, want no list", list)
+			}
+			checkErrorNames(t, err, "catalog: the list file: ", tc.want)
+		})
+	}
+}
