@@ -45,6 +45,11 @@ Feature: Checking a plugin before a repository lists it
     When the author of "events" offers the version 0.0.2
     Then it is accepted
 
+  Scenario: An author changes only their address under stricter rules
+    Given the repository now takes only the license "Apache-2.0" and names of 3 characters
+    When the author of "events" changes their address to "https://example.com/maria"
+    Then it is accepted
+
   Scenario: A fix for an older version is accepted
     When an author offers the plugin "gallery" with the versions "2.0.0, 1.4.3, 1.4.2"
     Then it is accepted

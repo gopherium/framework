@@ -57,14 +57,14 @@ func (w *rulesWorld) offerVersions(id, versions string) {
 	w.err = w.rules.CheckPlugin(w.newPlugin(id, "Gallery", strings.Split(versions, ", ")...), w.listedPlugins)
 }
 
-// offerUpdate offers version of the listed plugin id.
-func (w *rulesWorld) offerUpdate(id, version string) error {
+// offerChange offers the listed plugin id again after change.
+func (w *rulesWorld) offerChange(id string, change func(plugin *catalog.Plugin)) error {
 	list := catalog.List{Plugins: w.listedPlugins}
 	plugin, err := list.Plugin(id)
 	if err != nil {
 		return err
 	}
-	plugin.Versions = append([]catalog.PluginVersion{{Version: version}}, plugin.Versions...)
+	change(&plugin)
 	w.err = w.rules.CheckPlugin(plugin, w.listedPlugins)
 	return nil
 }
@@ -103,7 +103,14 @@ func bindRulesSteps(sc *godog.ScenarioContext, w *rulesWorld) {
 		func(license, address string) { w.license, w.sourceURL = license, address })
 	sc.Step(`^an author offers the plugin "([^"]*)" called "([^"]*)"$`, w.offerPlugin)
 	sc.Step(`^an author offers the plugin "([^"]*)" with the versions "([^"]*)"$`, w.offerVersions)
-	sc.Step(`^the author of "([^"]*)" offers the version (\S+)$`, w.offerUpdate)
+	sc.Step(`^the author of "([^"]*)" offers the version (\S+)$`, func(id, version string) error {
+		return w.offerChange(id, func(plugin *catalog.Plugin) {
+			plugin.Versions = append([]catalog.PluginVersion{{Version: version}}, plugin.Versions...)
+		})
+	})
+	sc.Step(`^the author of "([^"]*)" changes their address to "([^"]*)"$`, func(id, address string) error {
+		return w.offerChange(id, func(plugin *catalog.Plugin) { plugin.Author.URL = address })
+	})
 	sc.Step(`^it is accepted$`, func() error { return w.err })
 	sc.Step(`^it is not accepted, because of (.*)$`, func(quotedTexts string) error {
 		return checkErrorNames(w.err, quotedTexts)

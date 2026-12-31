@@ -64,6 +64,14 @@ func (f field) checkURL() error {
 	return fmt.Errorf("the %s has to be an https address without a user name and a password", f.name)
 }
 
+// checkOptionalURL returns what checkURL finds, and accepts an empty text.
+func (f field) checkOptionalURL() error {
+	if f.text == "" {
+		return nil
+	}
+	return f.checkURL()
+}
+
 // checkChecksum returns an error when the text is no SHA-256 in hex.
 func (f field) checkChecksum() error {
 	if checksumPattern.MatchString(f.text) {

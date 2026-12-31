@@ -255,6 +255,25 @@ func TestWhatChangesInAListedPluginIsChecked(t *testing.T) {
 	}
 }
 
+func TestTheNameAndTheAddressOfAnAuthorAreCheckedApart(t *testing.T) {
+	t.Parallel()
+
+	listedPlugin := newPlugin("photos", "Photos", "0.0.1")
+	listedPlugin.Author = catalog.Author{Name: strings.Repeat("M", 31), URL: "http://example.com"}
+	for name, author := range map[string]catalog.Author{
+		"another address": {Name: listedPlugin.Author.Name, URL: "https://example.com/maria"},
+		"no address":      {Name: listedPlugin.Author.Name},
+		"another name":    {Name: "Maria Perez", URL: listedPlugin.Author.URL},
+	} {
+		plugin := listedPlugin
+		plugin.Author = author
+
+		if err := newRules().CheckPlugin(plugin, []catalog.Plugin{listedPlugin}); err != nil {
+			t.Errorf("CheckPlugin() = %v for %s, want nil", err, name)
+		}
+	}
+}
+
 func TestAPluginCanWriteItsOwnNameInAnotherWay(t *testing.T) {
 	t.Parallel()
 

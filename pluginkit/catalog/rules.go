@@ -41,7 +41,9 @@ func (r Rules) CheckPlugin(plugin Plugin, listedPlugins []Plugin) error {
 		{plugin.Name != listedPlugin.Name, r.checkName(plugin, listedPlugins)},
 		{plugin.Description != listedPlugin.Description,
 			field{"description", plugin.Description}.checkText(r.MaxDescriptionLength)},
-		{plugin.Author != listedPlugin.Author, r.checkAuthor(plugin.Author)},
+		{plugin.Author.Name != listedPlugin.Author.Name,
+			field{"author.name", plugin.Author.Name}.checkText(r.MaxNameLength)},
+		{plugin.Author.URL != listedPlugin.Author.URL, field{"author.url", plugin.Author.URL}.checkOptionalURL()},
 		{plugin.License != listedPlugin.License, r.checkLicense(plugin.License)},
 		{plugin.SourceURL != listedPlugin.SourceURL, field{"source_url", plugin.SourceURL}.checkURL()},
 	} {
@@ -84,15 +86,6 @@ func (r Rules) checkName(plugin Plugin, listedPlugins []Plugin) error {
 		}
 	}
 	return errors.Join(append(errs, nameField.checkNotTaken(takenNames))...)
-}
-
-// checkAuthor returns what is wrong with author, who can have no address.
-func (r Rules) checkAuthor(author Author) error {
-	nameErr := field{"author.name", author.Name}.checkText(r.MaxNameLength)
-	if author.URL == "" {
-		return nameErr
-	}
-	return errors.Join(nameErr, field{"author.url", author.URL}.checkURL())
 }
 
 // checkLicense returns an error when license is not exactly one of the allowed ones.
