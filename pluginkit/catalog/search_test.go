@@ -75,6 +75,32 @@ func TestASearchFindsTheNearestPluginFirst(t *testing.T) {
 	}
 }
 
+func TestAWordStartsAtACapital(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, search string
+		isFound      bool
+	}{
+		{"WooCommerce", "commerce", true},
+		{"MakePDF", "pdf", true},
+		{"HTTPServer", "server", true},
+		{"HTTPServer", "https", true},
+		{"HTTPServer", "pserver", false},
+		{"Word2Vec", "vec", true},
+		{"Word2vec", "vec", false},
+		{"\u5199\u771fViewer", "viewer", true},
+		{"SEO", "eo", false},
+		{"SEO", "o", false},
+	} {
+		list := catalog.List{Plugins: []catalog.Plugin{{ID: "photos", Name: tc.name}}}
+
+		if plugins := list.Search(catalog.Query{Search: tc.search}); len(plugins) == 1 != tc.isFound {
+			t.Errorf("Search(%s) = %+v among %s, want it found: %t", tc.search, plugins, tc.name, tc.isFound)
+		}
+	}
+}
+
 func TestPluginsOfOneNameAreInTheOrderOfTheirIDs(t *testing.T) {
 	t.Parallel()
 

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Query is what a person looks for in a list. A plugin has to match both fields, and every plugin matches an empty one.
@@ -79,10 +80,12 @@ func hasWords(starts, words []string) bool {
 func wordStarts(text string) []string {
 	var starts []string
 	for word := range strings.FieldsFuncSeq(text, isSeparator) {
-		starts = append(starts, strings.ToLower(word))
 		var previous rune
 		for i, r := range word {
-			if unicode.IsUpper(r) && unicode.IsLower(previous) {
+			next, _ := utf8.DecodeRuneInString(word[i+utf8.RuneLen(r):])
+			isInsideCapitals := unicode.IsUpper(previous) && !unicode.IsLower(next)
+			isWordStart := unicode.IsUpper(r) && !isInsideCapitals
+			if i == 0 || isWordStart {
 				starts = append(starts, strings.ToLower(word[i:]))
 			}
 			previous = r

@@ -9,6 +9,8 @@ Feature: Searching the plugins of a list
       | bookings   | Events Calendar | Maria Perez | Shows a month of dates.           |
       | events     | Bookings        | Example Lab | Takes reservations.               |
       | shop       | WooCommerce     | Example Lab | Sells things on a site.           |
+      | tree       | JSONViewer      | Example Lab | Shows a data file.                |
+      | songs      | MP3Player       | Example Lab | Fills a page with music.          |
       | alarms     | Alarms          | Maria Perez | Sends a mail before events start. |
       | guest-list | Guest List      | Events Club | Counts who comes.                 |
       | old-events | Old Events      | Maria Perez | Shows dates.                      |
@@ -22,9 +24,15 @@ Feature: Searching the plugins of a list
     When a person searches for "mail alarms"
     Then they see "alarms"
 
-  Scenario: A word in the middle of a name is found by its capital
-    When a person searches for "commerce"
-    Then they see "shop"
+  Scenario Outline: A word in the middle of a name is found by its capital
+    When a person searches for "<word>"
+    Then they see "<id>"
+
+    Examples:
+      | word     | id    |
+      | commerce | shop  |
+      | viewer   | tree  |
+      | player   | songs |
 
   Scenario: Letters inside a word are not found
     When a person searches for "vents"
@@ -32,7 +40,7 @@ Feature: Searching the plugins of a list
 
   Scenario: An empty search shows every open plugin by its name
     When a person searches for ""
-    Then they see "alarms", "events", "bookings", "guest-list" and "shop" in that order
+    Then they see "alarms", "events", "bookings", "guest-list", "tree", "songs" and "shop" in that order
 
   Scenario: The plugins of one author are found
     When a person looks for the author "maria perez"
