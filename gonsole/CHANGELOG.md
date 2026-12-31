@@ -12,6 +12,7 @@ Releases of this module are tagged `gonsole/vX.Y.Z`.
 
 ### Added
 
+- `AtLeast`, a lower bound for `Env.Count`, each number in `Env.Counts` and `Env.Duration`. `AllowZero` still accepts zero beside it.
 - `Command.OptionalArgs`, the arguments after `Args` that a line may leave out. The help page shows them in brackets.
 - `Program.MailRelaySetting`, which makes `seed` reject while that setting is set unless the line passes `-allow-mail-relay`.
 

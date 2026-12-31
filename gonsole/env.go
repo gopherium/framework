@@ -103,6 +103,7 @@ func wholeText(n int64) string {
 
 // limits are the values a Count, Counts or Duration setting accepts.
 type limits struct {
+	lowest    int64
 	highest   int64
 	allowZero bool
 	wholeMs   bool
@@ -113,12 +114,17 @@ type limits struct {
 // Bound narrows what a Count, Counts or Duration setting accepts, each reader ignoring a bound made for another.
 type Bound func(*limits)
 
+// AtLeast rejects a value below lowest, in nanoseconds for a Duration.
+func AtLeast(lowest int64) Bound {
+	return func(l *limits) { l.lowest = max(l.lowest, lowest) }
+}
+
 // AtMost refuses a value above highest.
 func AtMost(highest int64) Bound {
 	return func(l *limits) { l.highest = min(l.highest, highest) }
 }
 
-// AllowZero accepts zero beside the values above it.
+// AllowZero accepts zero beside the values the setting accepts without it.
 func AllowZero() Bound {
 	return func(l *limits) { l.allowZero = true }
 }
@@ -147,27 +153,27 @@ func narrow(top int64, bounds []Bound) limits {
 
 // duration reads value as a duration within l.
 func (l limits) duration(value string) (time.Duration, error) {
-	read, err := time.ParseDuration(value)
+	duration, err := time.ParseDuration(value)
 	if err != nil {
 		return 0, complaint("must be a duration like 30s", value)
 	}
-	if err = l.judge(int64(read), false, value, durationText); err != nil {
+	if err = l.checkRange(int64(duration), false, value, durationText); err != nil {
 		return 0, err
 	}
-	if l.wholeMs && read%time.Millisecond != 0 {
+	if l.wholeMs && duration%time.Millisecond != 0 {
 		return 0, complaint("must be a whole number of milliseconds", value)
 	}
-	return read, nil
+	return duration, nil
 }
 
 // whole reads value as a whole number within l.
 func (l limits) whole(value string) (int, error) {
-	read, err := strconv.ParseInt(value, 10, 0)
-	overflowed := errors.Is(err, strconv.ErrRange)
-	if err != nil && !overflowed {
+	number, err := strconv.ParseInt(value, 10, 0)
+	isOverflow := errors.Is(err, strconv.ErrRange)
+	if err != nil && !isOverflow {
 		return 0, complaint("must be a whole number", value)
 	}
-	return int(read), l.judge(read, overflowed, value, wholeText)
+	return int(number), l.checkRange(number, isOverflow, value, wholeText)
 }
 
 // counts reads value as whole numbers within l split by commas, each above the one before.
@@ -198,17 +204,39 @@ func (l limits) span() string {
 	return fmt.Sprintf("must list from %d to %d numbers", l.fewest, l.most)
 }
 
-// judge refuses a value n that falls outside l or that overflowed past the ceiling.
-func (l limits) judge(n int64, overflowed bool, value string, show func(int64) string) error {
+// checkRange rejects a value n that falls outside l or that overflowed past the ceiling.
+func (l limits) checkRange(n int64, isOverflow bool, value string, format func(int64) string) error {
 	switch {
-	case n < 0 && l.allowZero:
-		return complaint("must not be negative", value)
-	case n <= 0 && !l.allowZero:
-		return complaint("must stand above zero", value)
-	case n > l.highest || overflowed:
-		return complaint("must stand at or below "+show(l.highest), value)
+	case l.isTooLow(n, isOverflow):
+		return complaint(l.tooLowText(format), value)
+	case n > l.highest || isOverflow:
+		return complaint("must stand at or below "+format(l.highest), value)
 	}
 	return nil
+}
+
+// isTooLow reports whether l rejects n for standing too low.
+func (l limits) isTooLow(n int64, isOverflow bool) bool {
+	switch {
+	case n < 0:
+		return true
+	case n == 0:
+		return !l.allowZero
+	}
+	return n < l.lowest && !isOverflow
+}
+
+// tooLowText says what a value that is too low for l must be.
+func (l limits) tooLowText(format func(int64) string) string {
+	switch {
+	case l.lowest > 0 && l.allowZero:
+		return "must be zero or stand at or above " + format(l.lowest)
+	case l.lowest > 0:
+		return "must stand at or above " + format(l.lowest)
+	case l.allowZero:
+		return "must not be negative"
+	}
+	return "must stand above zero"
 }
 
 // settings returns the program's settings with a reader that is never nil.
