@@ -643,11 +643,13 @@ func TestADateJSONCannotHoldIsRejected(t *testing.T) {
 
 	year10000 := time.Date(10000, time.January, 1, 0, 0, 0, 0, time.UTC)
 	hourBefore := year10000.Add(-time.Hour)
-	listFile, listErr := newSigner().SignList(catalog.List{Serial: 20, Expires: year10000}, nil, hourBefore, listKey)
+	list := catalog.List{Serial: 20, Expires: year10000}
+	checkErr := newSigner().CheckList(list, nil, hourBefore)
+	listFile, listErr := newSigner().SignList(list, nil, hourBefore, listKey)
 	timestampFile, timestampErr := newSigner().SignTimestamp(
 		catalogtest.SignList(t, newList(), listKey), year10000, timestampKey)
 
-	for name, err := range map[string]error{"SignList": listErr, "SignTimestamp": timestampErr} {
+	for name, err := range map[string]error{"CheckList": checkErr, "SignList": listErr, "SignTimestamp": timestampErr} {
 		if err == nil || !strings.HasPrefix(err.Error(), "catalog: ") {
 			t.Errorf("%s() = %v for the year 10000, want an error", name, err)
 		}

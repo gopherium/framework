@@ -77,7 +77,12 @@ Feature: Checking a list before it is signed
     When the next list is signed with the timestamp key
     Then it is not signed, because of "signature"
 
-  Scenario: A list too large for the programs is not signed
+  Scenario Outline: A list too large for the programs is found before it is signed too
     Given the programs read a list of at most 100 bytes
-    When the next list is signed
+    When the next list is <step>
     Then it is not signed, because of "100 bytes"
+
+    Examples:
+      | step    |
+      | checked |
+      | signed  |

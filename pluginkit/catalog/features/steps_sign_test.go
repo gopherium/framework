@@ -248,6 +248,7 @@ func bindSignSteps(sc *godog.ScenarioContext, w *signWorld) {
 		w.lastFile = catalogtest.SignList(w.t, newSignableList(20, "events", "gallery"), otherKey)
 	})
 	sc.Step(`^the programs read a list of at most (\d+) bytes$`, func(size int64) { w.signer.MaxListSize = size })
+	sc.Step(`^the next list is checked$`, func() { w.err = w.signer.CheckList(w.nextList, w.lastFile, w.now) })
 	sc.Step(`^the next list is signed$`, func() { w.signNextList(listKey) })
 	sc.Step(`^the next list is signed with the timestamp key$`, func() { w.signNextList(timestampKey) })
 	sc.Step(`^a program that last read the list (\d+) finds the version (\S+) of "([^"]*)"$`, w.checkNewestVersion)

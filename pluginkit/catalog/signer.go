@@ -5,6 +5,7 @@ package catalog
 import (
 	"cmp"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -36,34 +37,17 @@ type Signer struct {
 
 // CheckList returns every mistake in list, which follows the list file lastFile, or no file when it is the first list.
 func (s Signer) CheckList(list List, lastFile []byte, now time.Time) error {
-	lastList, err := s.readLastList(lastFile)
-	if err != nil {
-		return err
-	}
-	err = errors.Join(
-		s.checkSerialAndExpiry(list, lastList.Serial, now), checkFirstList(list, lastFile),
-		checkStores(list.Stores, lastList.Stores), checkPlugins(list, lastList.Plugins, now),
-		checkChecksumsNotReused(list.Plugins, lastList.Plugins),
-		s.checkLastPlugins(list.Plugins, lastList.Plugins), s.checkReopenedIDs(list.Plugins, lastList.Plugins),
-	)
-	if err != nil {
-		return fmt.Errorf("catalog: the list cannot be signed:\n%w", err)
-	}
-	return nil
+	_, err := s.checkAndEncodeList(list, lastFile, now)
+	return err
 }
 
 // SignList returns the list file of list, signed with key, once CheckList finds no mistake and a program can read it.
 func (s Signer) SignList(list List, lastFile []byte, now time.Time, key ed25519.PrivateKey) ([]byte, error) {
-	if err := s.CheckList(list, lastFile, now); err != nil {
-		return nil, err
-	}
-	file, err := signContent(listContent{fileHeader: listHeader, List: list}, key)
+	data, err := s.checkAndEncodeList(list, lastFile, now)
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(file)) > s.MaxListSize {
-		return nil, fmt.Errorf("catalog: the list file has %d bytes, and can have at most %d bytes", len(file), s.MaxListSize)
-	}
+	file := signData(data, key)
 	if _, err := ReadList(file, s.ListKeys); err != nil {
 		return nil, err
 	}
@@ -76,10 +60,42 @@ func (s Signer) SignTimestamp(listFile []byte, expires time.Time, key ed25519.Pr
 	if err != nil {
 		return nil, err
 	}
-	return signContent(timestampContent{
+	data, err := json.Marshal(timestampContent{
 		fileHeader: timestampHeader, Serial: list.Serial, Expires: expires,
 		Size: int64(len(listFile)), Checksum: checksumOf(listFile),
-	}, key)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("catalog: %w", err)
+	}
+	return signData(data, key), nil
+}
+
+// checkAndEncodeList returns the content of the list file of list, once list has no mistake after lastFile.
+func (s Signer) checkAndEncodeList(list List, lastFile []byte, now time.Time) ([]byte, error) {
+	lastList, err := s.readLastList(lastFile)
+	if err != nil {
+		return nil, err
+	}
+	data, encodingErr := json.Marshal(listContent{fileHeader: listHeader, List: list})
+	err = errors.Join(
+		encodingErr, s.checkFileSize(signatureLineSize+len(data)),
+		s.checkSerialAndExpiry(list, lastList.Serial, now), checkFirstList(list, lastFile),
+		checkStores(list.Stores, lastList.Stores), checkPlugins(list, lastList.Plugins, now),
+		checkChecksumsNotReused(list.Plugins, lastList.Plugins),
+		s.checkLastPlugins(list.Plugins, lastList.Plugins), s.checkReopenedIDs(list.Plugins, lastList.Plugins),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: the list cannot be signed:\n%w", err)
+	}
+	return data, nil
+}
+
+// checkFileSize returns an error when a list file of size bytes is too large.
+func (s Signer) checkFileSize(size int) error {
+	if int64(size) > s.MaxListSize {
+		return fmt.Errorf("the list file has %d bytes, and can have at most %d bytes", size, s.MaxListSize)
+	}
+	return nil
 }
 
 // readLastList returns the list of lastFile, or an empty one for no file.

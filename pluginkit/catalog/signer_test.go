@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -425,7 +426,8 @@ func TestOnlyAListTheProgramsAcceptIsSigned(t *testing.T) {
 
 	signer.MaxListSize = listSize - 1
 	file, err = signer.SignList(newNextList(), lastFile, january(10), listKey)
-	checkErrorNames(t, err, "catalog: ", "bytes")
+	checkErrorNames(t, err, "catalog: ", fmt.Sprintf("the list file has %d bytes", listSize))
+	checkErrorNames(t, signer.CheckList(newNextList(), lastFile, january(10)), err.Error())
 	if file != nil {
 		t.Errorf("SignList() = %q for a list too large, want no file", file)
 	}

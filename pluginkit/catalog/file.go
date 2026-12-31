@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -60,13 +61,12 @@ func ReadList(file []byte, keys []ed25519.PublicKey) (*List, error) {
 	return &list.List, nil
 }
 
-// signContent returns the file of content: its signature by key in the first line, then content as JSON.
-func signContent(content any, key ed25519.PrivateKey) ([]byte, error) {
-	data, err := json.Marshal(content)
-	if err != nil {
-		return nil, fmt.Errorf("catalog: %w", err)
-	}
-	return slices.Concat([]byte(signature.Sign(key, sha512.Sum384(data))), []byte("\n"), data), nil
+// signatureLineSize is how many bytes the first line of a signed file has with its line break.
+var signatureLineSize = base64.RawURLEncoding.EncodedLen(ed25519.SignatureSize) + len("\n")
+
+// signData returns the file of data: its signature by key in the first line, then data.
+func signData(data []byte, key ed25519.PrivateKey) []byte {
+	return slices.Concat([]byte(signature.Sign(key, sha512.Sum384(data))), []byte("\n"), data)
 }
 
 // readSignedFile decodes the content of file into content, once one of keys signed it and it starts with wantHeader.
