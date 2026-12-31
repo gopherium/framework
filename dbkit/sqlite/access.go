@@ -31,6 +31,9 @@ func checkExistingFile(path, resolvedPath string, info fs.FileInfo) error {
 	if info.IsDir() {
 		return fmt.Errorf("dbkit: the database path %s is a folder, not a database file", path)
 	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("dbkit: the database path %s is not a regular file", path)
+	}
 	if err := checkWritable(resolvedPath); err != nil {
 		return fmt.Errorf("dbkit: this process cannot write the database file %s: %w", path, err)
 	}
