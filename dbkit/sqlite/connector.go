@@ -67,6 +67,27 @@ func newConnector(drv *modernc.Driver, path string, opts Options) *connector {
 	}
 }
 
+// openError is the failure to open a connection to a database file.
+type openError struct {
+	// path is the absolute path of the file, or "" when the context of the open ended.
+	path string
+	// err is what the driver answered, or the error of the context.
+	err error
+}
+
+// Error returns the path of the file, if any, and the error of the driver or the context.
+func (e *openError) Error() string {
+	if e.path == "" {
+		return fmt.Sprintf("dbkit: open the database: %v", e.err)
+	}
+	return fmt.Sprintf("dbkit: open the database file %s: %v", e.path, e.err)
+}
+
+// Unwrap returns the error of the driver or the context.
+func (e *openError) Unwrap() error {
+	return e.err
+}
+
 // Connect opens one connection, waiting while busy, optimizes it and passes it to the seam.
 func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err := ctx.Err(); err != nil {
@@ -76,40 +97,53 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.optimize(ctx, conn.(driver.ExecerContext)); err != nil {
-		return nil, errors.Join(err, conn.Close())
-	}
 	return seam.Wrap(c.path, conn), nil
 }
 
-// openWaiting opens one connection, trying again every busy poll while busy, until the busy timeout passes or ctx ends.
+// openWaiting opens one connection, trying again while busy until the busy timeout or ctx ends, and optimizes it.
 func (c *connector) openWaiting(ctx context.Context) (driver.Conn, error) {
 	deadline := time.NewTimer(c.busyTimeout)
 	defer deadline.Stop()
 	poll := time.NewTicker(c.busyPoll)
 	defer poll.Stop()
-	var busy error
+	var busyErr error
 	for {
-		got, answered := c.openOnce(ctx)
-		if !answered {
-			return nil, gaveUp(ctx, busy)
+		answer, isAnswered := c.openOnce(ctx)
+		if !isAnswered {
+			return nil, contextEndError(ctx, busyErr)
 		}
-		if got.err == nil {
-			return got.conn, nil
+		if answer.err == nil {
+			return c.optimizeOrClose(ctx, answer.conn, busyErr)
 		}
-		if !errors.Is(Classify(got.err), dbkit.ErrBusy) {
-			return nil, got.err
+		if !errors.Is(Classify(answer.err), dbkit.ErrBusy) {
+			return nil, c.openFailure(ctx, answer.err, busyErr)
 		}
-		busy = got.err
+		busyErr = answer.err
 		poll.Reset(c.busyPoll)
 		select {
 		case <-ctx.Done():
-			return nil, ended(ctx, busy)
+			return nil, ended(ctx, busyErr)
 		case <-deadline.C:
-			return nil, busy
+			return nil, ended(ctx, busyErr)
 		case <-poll.C:
 		}
 	}
+}
+
+// optimizeOrClose optimizes conn and returns it, or closes it and returns the error of openFailure.
+func (c *connector) optimizeOrClose(ctx context.Context, conn driver.Conn, busyErr error) (driver.Conn, error) {
+	if err := c.optimize(ctx, conn.(driver.ExecerContext)); err != nil {
+		return nil, c.openFailure(ctx, errors.Join(err, conn.Close()), busyErr)
+	}
+	return conn, nil
+}
+
+// openFailure returns err with the path of the file, or the error of ctx once it has ended, marking busyErr if any.
+func (c *connector) openFailure(ctx context.Context, err, busyErr error) error {
+	if ctx.Err() != nil {
+		return contextEndError(ctx, busyErr)
+	}
+	return &openError{path: c.path, err: err}
 }
 
 // openAnswer is what one try of open answered.
@@ -166,15 +200,15 @@ func (c *connector) leave(answer <-chan openAnswer) {
 	<-c.opening
 }
 
-// gaveUp returns the error of an open whose context ended before its try answered, marking the last busy error if any.
-func gaveUp(ctx context.Context, busy error) error {
-	if busy != nil {
-		return ended(ctx, busy)
+// contextEndError returns the error of an open whose context ended, marking busyErr, its last busy error, if any.
+func contextEndError(ctx context.Context, busyErr error) error {
+	if busyErr != nil {
+		return ended(ctx, busyErr)
 	}
 	if cause := context.Cause(ctx); !errors.Is(cause, ctx.Err()) {
-		return fmt.Errorf("dbkit: open the database: %w: %w", cause, ctx.Err())
+		return &openError{err: fmt.Errorf("%w: %w", cause, ctx.Err())}
 	}
-	return fmt.Errorf("dbkit: open the database: %w", ctx.Err())
+	return &openError{err: ctx.Err()}
 }
 
 // ended returns err marked with the error of ctx once ctx has ended, and err as it is before.

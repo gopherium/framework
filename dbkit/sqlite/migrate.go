@@ -194,11 +194,24 @@ func isMarkedNoTransaction(text string) bool {
 	return false
 }
 
+// mainFilePath returns the path of the main database file of db, or "" when its main database has no file.
+func mainFilePath(ctx context.Context, db *sql.DB) (string, error) {
+	var path string
+	err := db.QueryRowContext(ctx, mainPath).Scan(&path)
+	if _, isOpenError := errors.AsType[*openError](err); isOpenError {
+		return "", err
+	}
+	if err != nil {
+		return "", fmt.Errorf("dbkit: read the database path: %w", err)
+	}
+	return path, nil
+}
+
 // databasePath returns the path of the main database file of db.
 func databasePath(ctx context.Context, db *sql.DB) (string, error) {
-	var path string
-	if err := db.QueryRowContext(ctx, mainPath).Scan(&path); err != nil {
-		return "", fmt.Errorf("dbkit: read the database path: %w", err)
+	path, err := mainFilePath(ctx, db)
+	if err != nil {
+		return "", err
 	}
 	if path == "" {
 		return "", errNoFile

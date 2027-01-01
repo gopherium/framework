@@ -16,8 +16,11 @@ Releases of this module are tagged `dbkit/sqlite/vX.Y.Z`.
 
 ### Changed
 
+- **Breaking.** `Open` rejects a path that is a folder or not a regular file, and a database file whose permissions or read-only file system deny this process a write. It also rejects a file whose folder this process cannot write, while the `-wal` or the `-shm` file is missing.
 - The module needs Go 1.27.5.
 - The error of `Open` for a missing database file without `Create` matches `fs.ErrNotExist`.
+- The error of a connection that fails to open names the database file, unless the database is busy or the context ended.
+- `Migrate` and `Snapshot` return an error that names the file without "read the database path" before it.
 
 ## [0.5.0] - 2026-12-01
 
