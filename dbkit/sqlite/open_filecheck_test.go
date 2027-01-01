@@ -19,7 +19,7 @@ import (
 type rejectedPath struct {
 	// name names the case.
 	name string
-	// arrange fills folder and returns the database path in it with the error Open returns.
+	// arrange fills folder and returns a database path with the error Open returns for it.
 	arrange func(t *testing.T, folder string) (path, want string)
 }
 

@@ -130,7 +130,7 @@ func (c *connector) openWaiting(ctx context.Context) (driver.Conn, error) {
 	}
 }
 
-// optimizeOrClose optimizes conn and returns it, or closes it and returns the failure, marking busyErr once ctx ended.
+// optimizeOrClose optimizes conn and returns it, or closes it and returns the error of openFailure.
 func (c *connector) optimizeOrClose(ctx context.Context, conn driver.Conn, busyErr error) (driver.Conn, error) {
 	if err := c.optimize(ctx, conn.(driver.ExecerContext)); err != nil {
 		return nil, c.openFailure(ctx, errors.Join(err, conn.Close()), busyErr)
