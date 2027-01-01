@@ -67,6 +67,16 @@ func createDatabase(t *testing.T, folder string) string {
 	return path
 }
 
+// createLink makes a link to target in a new folder and returns its path.
+func createLink(t *testing.T, target string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "link.db")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatalf("Symlink() error = %v, want nil", err)
+	}
+	return path
+}
+
 // resolvedFolder returns folder with every link in its path resolved.
 func resolvedFolder(t *testing.T, folder string) string {
 	t.Helper()
@@ -126,10 +136,11 @@ func TestOpenRejectsAFolder(t *testing.T) {
 	t.Parallel()
 
 	folder := t.TempDir()
+	for _, path := range []string{folder, createLink(t, folder)} {
+		db, err := sqlite.Open("sqlite:"+path, testOptions())
 
-	db, err := sqlite.Open("sqlite:"+folder, testOptions())
-
-	mustRejectOpen(t, db, err, "dbkit: the database path "+folder+" is a folder, not a database file")
+		mustRejectOpen(t, db, err, "dbkit: the database path "+path+" is a folder, not a database file")
+	}
 }
 
 func TestOpenRejectsAPathItCannotWrite(t *testing.T) {
@@ -139,6 +150,12 @@ func TestOpenRejectsAPathItCannotWrite(t *testing.T) {
 	cases := []rejectedPath{
 		{"a file nobody may write", unwritableFile(0o444)},
 		{"a file only others may write", unwritableFile(0o466)},
+		{"a link to a file nobody may write", func(t *testing.T, folder string) (string, string) {
+			t.Helper()
+			target, _ := unwritableFile(0o444)(t, folder)
+			path := createLink(t, target)
+			return path, "dbkit: this process cannot write the database file " + path + ": permission denied"
+		}},
 		{"a folder without the logs", unwritableFolder()},
 		{"a folder with only the write-ahead log", unwritableFolder("-wal")},
 		{"a folder with only the shared memory file", unwritableFolder("-shm")},
@@ -186,10 +203,7 @@ func TestOpenAcceptsAFolderItCannotWriteWithBothLogs(t *testing.T) {
 	path := filepath.Join(folder, "site.db")
 	firstDB := mustOpen(t, "sqlite:"+path, testOptions())
 	rulesExec(t, firstDB, "CREATE TABLE filecheck_rows (id INTEGER)")
-	link := filepath.Join(t.TempDir(), "link.db")
-	if err := os.Symlink(path, link); err != nil {
-		t.Fatalf("Symlink() error = %v, want nil", err)
-	}
+	link := createLink(t, path)
 	mustChmod(t, folder, 0o500)
 
 	for _, address := range []string{"sqlite:" + path, "sqlite:" + link} {
