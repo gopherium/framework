@@ -3,6 +3,7 @@
 package sqlite
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,50 +11,66 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// accessQuestion is one question a check asks the system about a path.
-type accessQuestion struct {
-	// call names the system call.
-	call string
-	// mode is the access asked for.
-	mode uint32
-	// flags are the flags of the call.
-	flags int
+// processIDs are the users and groups of a process.
+type processIDs struct {
+	// uid and euid are the real and the effective user.
+	uid, euid int
+	// gid and egid are the real and the effective group.
+	gid, egid int
 }
 
-// accessAnswers maps a question to the error the system answers it with.
-type accessAnswers map[accessQuestion]error
+// accessAnswers is what the system answers about one path and about this process.
+type accessAnswers struct {
+	// findErr answers whether the real user finds the path.
+	findErr error
+	// writeErr answers whether the real user may write.
+	writeErr error
+	// ids are the users and groups of this process.
+	ids processIDs
+	// capabilities are the effective capabilities of this process.
+	capabilities uint32
+	// capgetErr answers whether this process may read its capabilities.
+	capgetErr error
+}
 
-var (
-	// effectiveExists asks faccessat2 whether the effective user finds the path.
-	effectiveExists = accessQuestion{"faccessat2", unix.F_OK, unix.AT_EACCESS}
-	// effectiveWrite asks faccessat2 whether the effective user may write.
-	effectiveWrite = accessQuestion{"faccessat2", unix.W_OK, unix.AT_EACCESS}
-	// realExists asks faccessat whether the real user finds the path.
-	realExists = accessQuestion{"faccessat", unix.F_OK, 0}
-	// realWrite asks faccessat whether the real user may write.
-	realWrite = accessQuestion{"faccessat", unix.W_OK, 0}
-	// modeWrite asks faccessat whether the mode lets the effective user write.
-	modeWrite = accessQuestion{"faccessat", unix.W_OK, unix.AT_EACCESS}
+const (
+	// capDacOverride is the set that holds only the capability to write any file.
+	capDacOverride = 1 << unix.CAP_DAC_OVERRIDE
+	// allCapabilities is the set that holds every capability.
+	allCapabilities = math.MaxUint32
 )
 
-// swapAccessCalls puts system calls that answer answers, and nil to any other question, in place until the test ends.
+var (
+	// rootIDs are the users and groups of a process of root.
+	rootIDs = processIDs{}
+	// nonRootIDs are the users and groups of a process of a user that is not root.
+	nonRootIDs = processIDs{uid: 1000, euid: 1000, gid: 1000, egid: 1000}
+)
+
+// swapAccessCalls puts system calls that return answers in place until the test ends.
 func swapAccessCalls(t *testing.T, answers accessAnswers) {
 	t.Helper()
-	originalFaccessat, originalFaccessat2 := faccessat, faccessat2
-	t.Cleanup(func() { faccessat, faccessat2 = originalFaccessat, originalFaccessat2 })
-	answering := func(call string) func(int, string, uint32, int) error {
-		return func(_ int, _ string, mode uint32, flags int) error {
-			return answers[accessQuestion{call, mode, flags}]
+	originalFaccessat, originalCapget := faccessat, capget
+	originalGetuid, originalGeteuid, originalGetgid, originalGetegid := getuid, geteuid, getgid, getegid
+	t.Cleanup(func() {
+		faccessat, capget = originalFaccessat, originalCapget
+		getuid, geteuid, getgid, getegid = originalGetuid, originalGeteuid, originalGetgid, originalGetegid
+	})
+	faccessat = func(_ int, _ string, mode uint32, flags int) error {
+		if flags != 0 {
+			t.Errorf("faccessat() flags = %#x, want none, since flags make it ask faccessat2", flags)
 		}
+		if mode == unix.F_OK {
+			return answers.findErr
+		}
+		return answers.writeErr
 	}
-	faccessat, faccessat2 = answering("faccessat"), answering("faccessat2")
-}
-
-// withoutFaccessat2 returns answers of a system where faccessat2 answers blocked to every question.
-func withoutFaccessat2(blocked error, answers accessAnswers) accessAnswers {
-	answers[effectiveExists] = blocked
-	answers[effectiveWrite] = blocked
-	return answers
+	capget = func(_ *unix.CapUserHeader, data *unix.CapUserData) error {
+		data.Effective = answers.capabilities
+		return answers.capgetErr
+	}
+	getuid, geteuid = func() int { return answers.ids.uid }, func() int { return answers.ids.euid }
+	getgid, getegid = func() int { return answers.ids.gid }, func() int { return answers.ids.egid }
 }
 
 func TestCheckWritableReturnsOnlyADeniedWrite(t *testing.T) {
@@ -65,26 +82,28 @@ func TestCheckWritableReturnsOnlyADeniedWrite(t *testing.T) {
 		// want is what checkWritable returns.
 		want error
 	}{
-		{"a granted write", accessAnswers{}, nil},
-		{"a denied write", accessAnswers{effectiveWrite: unix.EACCES}, unix.EACCES},
-		{"a read-only file system", accessAnswers{effectiveWrite: unix.EROFS}, unix.EROFS},
-		{"an immutable file", accessAnswers{effectiveWrite: unix.EPERM}, unix.EPERM},
-		{"a file removed after the first question", accessAnswers{effectiveWrite: unix.ENOENT}, nil},
-		{"an old kernel and a granted write", withoutFaccessat2(unix.ENOSYS, accessAnswers{}), nil},
-		{"an old kernel and a denied write",
-			withoutFaccessat2(unix.ENOSYS, accessAnswers{realWrite: unix.EACCES, modeWrite: unix.EACCES}), unix.EACCES},
-		{"an old kernel and an effective user with more rights",
-			withoutFaccessat2(unix.ENOSYS, accessAnswers{realWrite: unix.EACCES}), nil},
-		{"an old kernel and an access list with more rights",
-			withoutFaccessat2(unix.ENOSYS, accessAnswers{modeWrite: unix.EACCES}), nil},
-		{"an old kernel and a read-only file system",
-			withoutFaccessat2(unix.ENOSYS, accessAnswers{realWrite: unix.EROFS}), unix.EROFS},
-		{"an old kernel and an immutable file",
-			withoutFaccessat2(unix.ENOSYS, accessAnswers{realWrite: unix.EPERM}), unix.EPERM},
-		{"a sandbox without faccessat2 and a denied write",
-			withoutFaccessat2(unix.EPERM, accessAnswers{realWrite: unix.EACCES, modeWrite: unix.EACCES}), unix.EACCES},
-		{"a sandbox without both calls", withoutFaccessat2(unix.EPERM,
-			accessAnswers{realExists: unix.EPERM, realWrite: unix.EPERM, modeWrite: unix.EPERM}), nil},
+		{"a granted write", accessAnswers{ids: nonRootIDs}, nil},
+		{"a denied write", accessAnswers{ids: nonRootIDs, writeErr: unix.EACCES}, unix.EACCES},
+		{"a denied write of root",
+			accessAnswers{ids: rootIDs, capabilities: allCapabilities, writeErr: unix.EACCES}, unix.EACCES},
+		{"a denied write and other capabilities",
+			accessAnswers{ids: nonRootIDs, capabilities: allCapabilities &^ capDacOverride, writeErr: unix.EACCES}, unix.EACCES},
+		{"a denied real user and the capability to write any file",
+			accessAnswers{ids: nonRootIDs, capabilities: capDacOverride, writeErr: unix.EACCES}, nil},
+		{"a denied real user and unreadable capabilities",
+			accessAnswers{ids: nonRootIDs, capgetErr: unix.EPERM, writeErr: unix.EACCES}, nil},
+		{"a denied real user and another effective user",
+			accessAnswers{ids: processIDs{uid: 1000, euid: 1001, gid: 1000, egid: 1000}, writeErr: unix.EACCES}, nil},
+		{"a denied real user and another effective group",
+			accessAnswers{ids: processIDs{uid: 1000, euid: 1000, gid: 1000, egid: 1001}, writeErr: unix.EACCES}, nil},
+		{"a read-only file system", accessAnswers{ids: nonRootIDs, writeErr: unix.EROFS}, unix.EROFS},
+		{"a read-only file system and the capability to write any file",
+			accessAnswers{ids: nonRootIDs, capabilities: capDacOverride, writeErr: unix.EROFS}, unix.EROFS},
+		{"an immutable file", accessAnswers{ids: nonRootIDs, writeErr: unix.EPERM}, unix.EPERM},
+		{"a file removed after the first question", accessAnswers{ids: nonRootIDs, writeErr: unix.ENOENT}, nil},
+		{"a path the real user does not find",
+			accessAnswers{ids: nonRootIDs, findErr: unix.EACCES, writeErr: unix.EACCES}, nil},
+		{"a sandbox without the call", accessAnswers{ids: nonRootIDs, findErr: unix.EPERM, writeErr: unix.EPERM}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -102,7 +121,7 @@ func TestOpenAsksTheSystemAndNotTheMode(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o444); err != nil {
 		t.Fatalf("WriteFile() error = %v, want nil", err)
 	}
-	swapAccessCalls(t, accessAnswers{})
+	swapAccessCalls(t, accessAnswers{ids: nonRootIDs})
 
 	db, err := Open("sqlite:"+path, internalOptions())
 
@@ -119,7 +138,7 @@ func TestOpenRejectsAFileOnAReadOnlyFileSystem(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v, want nil", err)
 	}
-	swapAccessCalls(t, accessAnswers{effectiveWrite: unix.EROFS})
+	swapAccessCalls(t, accessAnswers{ids: nonRootIDs, writeErr: unix.EROFS})
 
 	db, err := Open("sqlite:"+path, internalOptions())
 

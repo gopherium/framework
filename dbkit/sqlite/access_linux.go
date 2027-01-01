@@ -4,33 +4,48 @@ package sqlite
 
 import (
 	"errors"
+	"os"
 
 	"golang.org/x/sys/unix"
 )
 
 var (
-	// faccessat2 asks the system about an access, with flags, from Linux 5.8 on.
-	faccessat2 = unix.Faccessat2
-	// faccessat asks the system about an access of the real user, and judges the mode itself for the effective user.
+	// faccessat asks the system about an access of the real user.
 	faccessat = unix.Faccessat
+	// capget reads the capabilities of the process.
+	capget = unix.Capget
+	// getuid returns the real user id of the process.
+	getuid = os.Getuid
+	// getgid returns the real group id of the process.
+	getgid = os.Getgid
+	// getegid returns the effective group id of the process.
+	getegid = os.Getegid
 )
 
-// writeAccess returns what the system answers to a write of this process to path, or nil when no call works on path.
+// writeAccess returns the error of a write of the real user to path, or nil when it may not hold for this process.
 func writeAccess(path string) error {
-	switch {
-	case faccessat2(unix.AT_FDCWD, path, unix.F_OK, unix.AT_EACCESS) == nil:
-		return faccessat2(unix.AT_FDCWD, path, unix.W_OK, unix.AT_EACCESS)
-	case faccessat(unix.AT_FDCWD, path, unix.F_OK, 0) == nil:
-		return writeAccessOnOldKernel(path)
+	if faccessat(unix.AT_FDCWD, path, unix.F_OK, 0) != nil {
+		return nil
 	}
-	return nil
-}
-
-// writeAccessOnOldKernel returns the error of a write to path without faccessat2, judging a denial again by the mode.
-func writeAccessOnOldKernel(path string) error {
 	err := faccessat(unix.AT_FDCWD, path, unix.W_OK, 0)
-	if errors.Is(err, unix.EACCES) {
-		return faccessat(unix.AT_FDCWD, path, unix.W_OK, unix.AT_EACCESS)
+	if errors.Is(err, unix.EACCES) && hasMoreRightsThanRealUser() {
+		return nil
 	}
 	return err
+}
+
+// hasMoreRightsThanRealUser reports whether this process may write where the system denies it to its real user.
+func hasMoreRightsThanRealUser() bool {
+	if getuid() != geteuid() || getgid() != getegid() {
+		return true
+	}
+	return getuid() != 0 && isCapDacOverrideSet()
+}
+
+// isCapDacOverrideSet reports whether this process has the capability to write any file, or true when it cannot tell.
+func isCapDacOverrideSet() bool {
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var data [2]unix.CapUserData
+	err := capget(&hdr, &data[0])
+	return err != nil || data[0].Effective&(1<<unix.CAP_DAC_OVERRIDE) != 0
 }
