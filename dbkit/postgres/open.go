@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"math"
 	"strconv"
 	"strings"
@@ -61,15 +62,17 @@ func (e *PoolSizeSettingError) Unwrap() error {
 	return dbkit.ErrAddress
 }
 
-// maxLockTimeout is the longest lock wait PostgreSQL accepts in milliseconds.
+// lockTimeoutKey is the PostgreSQL setting that caps each wait for a lock.
+const lockTimeoutKey = "lock_timeout"
+
+// maxLockTimeout is the longest lock timeout PostgreSQL accepts.
 const maxLockTimeout = math.MaxInt32 * time.Millisecond
 
 // Options configures one PostgreSQL pool. MaxConns is required.
 type Options struct {
 	// MaxConns caps the connections the pool and its database/sql view hold together, from 2 to 2147483647.
 	MaxConns int
-	// LockTimeout caps each wait for a lock, from 1ms to 596h31m23.647s, rounded down to milliseconds.
-	// Zero leaves the address or server setting in place. A positive value overrides the address.
+	// LockTimeout caps each wait for a lock, from 1ms to 596h31m23.647s, and zero keeps the address or server setting.
 	LockTimeout time.Duration
 }
 
@@ -112,17 +115,16 @@ func Open(address string, opts Options) (*Handle, error) {
 	config.MinConns = 0
 	config.MinIdleConns = 0
 	if opts.LockTimeout > 0 {
-		// pgx preserves the spelling of startup parameters, but PostgreSQL ignores case.
-		params := config.ConnConfig.RuntimeParams
-		for key := range params {
-			if strings.EqualFold(key, "lock_timeout") {
-				delete(params, key)
-			}
-		}
-		params["lock_timeout"] = strconv.FormatInt(opts.LockTimeout.Milliseconds(), 10)
+		setLockTimeout(config.ConnConfig.RuntimeParams, opts.LockTimeout)
 	}
 	pool := must(pgxpool.NewWithConfig(context.Background(), config))
 	return &Handle{Pool: pool, DB: stdlib.OpenDBFromPool(pool)}, nil
+}
+
+// setLockTimeout sets lock_timeout in params to timeout in whole milliseconds, in place of every spelling of the key.
+func setLockTimeout(params map[string]string, timeout time.Duration) {
+	maps.DeleteFunc(params, func(key, _ string) bool { return strings.EqualFold(key, lockTimeoutKey) })
+	params[lockTimeoutKey] = strconv.FormatInt(timeout.Milliseconds(), 10)
 }
 
 // poolConfig returns pgx's pool configuration of address, or the error for a pool setting Open refuses.
