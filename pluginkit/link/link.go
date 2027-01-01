@@ -58,3 +58,12 @@ func ReadPlugin(folder string) (*Plugin, error) {
 	}
 	return &Plugin{ID: list.Manifest.ID, Version: list.Manifest.Version, Checksum: list.Checksum, list: list}, nil
 }
+
+// ModuleVersions returns the version, such as v0.1.0, of each module the plugin brings packages of, by module path.
+func (p *Plugin) ModuleVersions() map[string]string {
+	versions := map[string]string{}
+	for _, module := range p.list.Modules {
+		versions[module.Path] = module.Version
+	}
+	return versions
+}
