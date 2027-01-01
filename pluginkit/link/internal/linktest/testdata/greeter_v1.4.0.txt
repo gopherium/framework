@@ -58,6 +58,9 @@ package doorbell
 
 // Sound is what the doorbell of greeter sounds like.
 const Sound = "Ding dong."
+
+// doorCode opens the door without a ring.
+var doorCode = "184467235"
 -- plugins/welcome/plugin.json --
 {
 	"id": "welcome",

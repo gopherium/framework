@@ -109,6 +109,16 @@ func (w *world) addPluginWithProgramImport(name string) error {
 		linktest.PluginFiles("importsprogram", importPath, greetingExpr, "example.com/greeter v1.4.0"))
 }
 
+// addPluginWithLinkname has the scenario compile a plugin that greets with a private variable of greeter.
+func (w *world) addPluginWithLinkname() error {
+	const variable = "example.com/greeter/internal/doorbell.doorCode"
+	w.errorTexts["the package"], w.errorTexts["the variable"] = []string{"example.com/readsprivate"}, []string{variable}
+	w.errorTexts["the file"], w.errorTexts["the line"] = []string{"text.go"}, []string{":5:"}
+	files := linktest.PluginFiles("readsprivate", "strings", "strings.ToUpper(text)")
+	files["text.go"] = linktest.SourceWithLinkname("readsprivate", variable)
+	return w.addModule("readsprivate", "v0.1.0", files)
+}
+
 // addPluginWithAssembly has the scenario compile a plugin with a package written in assembly.
 func (w *world) addPluginWithAssembly() error {
 	const importPath = "example.com/assembly/sums"
@@ -216,6 +226,7 @@ func bindCompileSteps(sc *godog.ScenarioContext, w *world) {
 	sc.Step(`^a plugin that needs "([^"]*)" on the machine the program runs on$`, w.addPluginWithSystemLibrary)
 	sc.Step(`^a plugin that imports an internal package of the program$`, w.addPluginWithInternalImport)
 	sc.Step(`^a plugin that imports the package of the built-in plugin "([^"]*)"$`, w.addPluginWithProgramImport)
+	sc.Step(`^a plugin with a linkname line for a private variable of the program$`, w.addPluginWithLinkname)
 	sc.Step(`^a plugin with an assembly file$`, w.addPluginWithAssembly)
 	sc.Step(`^a plugin that calls a function the SDK does not have$`, w.addPluginCallingUnknownFunction)
 	sc.Step(`^a plugin whose manifest names a frontend$`, w.addPluginWithFrontend)

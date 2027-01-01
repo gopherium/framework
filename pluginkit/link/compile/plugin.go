@@ -288,7 +288,7 @@ func (c pluginCompiler) ownPackages(backend string, packages []listedPackage) ([
 	return ownPackages, nil
 }
 
-// checkPackage rejects a package that could not be linked beside the program.
+// checkPackage rejects a package that could not be linked beside the program or takes symbols that are not for it.
 func (c pluginCompiler) checkPackage(candidate listedPackage, isInStore bool) error {
 	otherFiles := slices.Concat(candidate.SFiles, candidate.SysoFiles)
 	module := cmp.Or(candidate.Module, &listedModule{})
@@ -306,7 +306,7 @@ func (c pluginCompiler) checkPackage(candidate listedPackage, isInStore bool) er
 		return fmt.Errorf("the package %s holds %s, and assembly and object files are not compiled",
 			candidate.ImportPath, strings.Join(otherFiles, ", "))
 	}
-	return nil
+	return c.checkLinknames(candidate)
 }
 
 // hasPathPrefix reports whether importPath is prefix or the path of a package below it.

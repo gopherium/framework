@@ -235,6 +235,83 @@ func TestAPluginThatImportsAPackageOutOfItsReachIsRejected(t *testing.T) {
 	})
 }
 
+func TestAPluginWithALinknameLineOutOfItsReachIsRejected(t *testing.T) {
+	t.Parallel()
+	const doorCode = "example.com/greeter/internal/doorbell.doorCode"
+	const welcomeText = "example.com/greeter/plugins/welcome.text"
+	err := errors.Join(
+		linktest.AddModule("example.com/doorcodes", "v0.1.0", map[string]string{
+			"go.mod":  "module example.com/doorcodes\n\ngo 1.27\n",
+			"text.go": linktest.SourceWithLinkname("doorcodes", doorCode) + "\nfunc First() string { return text }\n",
+		}),
+		linktest.AddModule("example.com/greeter/plugins", "v0.1.0", map[string]string{
+			"go.mod":        "module example.com/greeter/plugins\n\ngo 1.27\n",
+			"texts/text.go": linktest.SourceWithLinkname("texts", welcomeText) + "\nfunc First() string { return text }\n",
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPluginsAreRejected(t, map[string]rejectedPlugin{
+		"the plugin names a private variable of the program": {
+			id: "readsprivate", changedFiles: map[string]string{
+				"text.go": linktest.SourceWithLinkname("readsprivate", doorCode),
+			},
+			wantTexts: []string{"the package example.com/readsprivate", doorCode, "text.go:5:1"},
+		},
+		"the plugin names a private variable of the program after a carriage return": {
+			id: "readsaftercr", changedFiles: map[string]string{
+				"text.go": strings.Replace(linktest.SourceWithLinkname("readsaftercr", doorCode), " "+doorCode, "\r"+doorCode, 1),
+			},
+			wantTexts: []string{"the package example.com/readsaftercr", doorCode, "text.go:5:1"},
+		},
+		"a library the plugin brings names a private variable of the program": {
+			id: "libraryreadsprivate", importPath: "example.com/doorcodes", greetingExpr: "doorcodes.First()",
+			modules:   []string{"example.com/doorcodes v0.1.0"},
+			wantTexts: []string{"the package example.com/doorcodes", doorCode, "text.go:5:1"},
+		},
+		"a library whose path lies below the program names a private variable of the program": {
+			id: "nestedreadsprivate", importPath: "example.com/greeter/plugins/texts", greetingExpr: "texts.First()",
+			modules:   []string{"example.com/greeter/plugins v0.1.0"},
+			wantTexts: []string{"the package example.com/greeter/plugins/texts", welcomeText, "text.go:5:1"},
+		},
+	})
+}
+
+func TestAPluginWithLinknameLinesInItsReachStillFits(t *testing.T) {
+	t.Parallel()
+	store := readStore(t)
+	files := linktest.PluginFiles("linksitself", "example.com/linksitself/texts", "texts.Title + text")
+	files["text.go"] = linktest.SourceWithLinkname("linksitself", "example.com/linksitself/texts.first")
+	files["texts/texts.go"] = sourceWithLinknamesInReach
+	if err := linktest.AddModule("example.com/linksitself", "v0.1.0", files); err != nil {
+		t.Fatal(err)
+	}
+
+	plugin := writePlugin(t, store, "example.com/linksitself", "v0.1.0")
+
+	got, want := len(plugin.Archives), 2
+	if got != want {
+		t.Errorf("the plugin holds %d packages, want %d", got, want)
+	}
+}
+
+// sourceWithLinknamesInReach is a package that calls a function of the runtime and marks a variable for its own module.
+const sourceWithLinknamesInReach = `package texts
+
+import _ "unsafe"
+
+const Title = "The first text: "
+
+//go:linkname first
+var first = "a line"
+
+//go:linkname nanotime runtime.nanotime
+func nanotime() int64
+
+var startTime = nanotime()
+`
+
 func TestAPluginWithALibraryNoGoModRequiresIsRejected(t *testing.T) {
 	t.Parallel()
 	err := errors.Join(

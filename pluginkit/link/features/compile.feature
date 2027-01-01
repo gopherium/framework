@@ -67,6 +67,11 @@ Feature: Compiling a plugin against a store
     When it is compiled against the store
     Then it is rejected, and the error names the package
 
+  Scenario: A plugin that takes a private variable of the program by a linkname line is rejected
+    Given a plugin with a linkname line for a private variable of the program
+    When it is compiled against the store
+    Then it is rejected, and the error names the package, the variable, the file and the line
+
   Scenario: A plugin with assembly is rejected
     Given a plugin with an assembly file
     When it is compiled against the store
