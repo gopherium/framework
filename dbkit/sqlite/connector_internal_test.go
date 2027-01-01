@@ -4,6 +4,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"math"
@@ -914,6 +915,39 @@ func TestAnOpenFailingAsItsContextEndsAnswersTheContextError(t *testing.T) {
 			}
 			if err == nil || err.Error() != tc.want {
 				t.Errorf("Connect() error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestMainFilePathReturnsTheErrorOfAnEndedOpenAsItIs(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		// name names the end of the context.
+		name string
+		// end returns a context and the function that ends it.
+		end func(context.Context) (context.Context, context.CancelFunc)
+		// want is the text of the error.
+		want string
+	}{
+		{"a cancel", context.WithCancel, internalOpenEnded + context.Canceled.Error()},
+		{"a cancel with a cause", internalCauseOf,
+			internalOpenEnded + errEndCause.Error() + ": " + context.Canceled.Error()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := tc.end(t.Context())
+			db := sql.OpenDB(internalWaiting(internalUnreachedWait, internalBusyPoll, func(string) (driver.Conn, error) {
+				return nil, &internalCancelingError{cancel: cancel}
+			}))
+			t.Cleanup(func() { _ = db.Close() })
+
+			_, err := mainFilePath(ctx, db)
+
+			if !errors.Is(err, context.Canceled) || err.Error() != tc.want {
+				t.Errorf("mainFilePath() error = %v, want %q", err, tc.want)
 			}
 		})
 	}

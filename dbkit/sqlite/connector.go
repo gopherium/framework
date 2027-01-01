@@ -67,20 +67,23 @@ func newConnector(drv *modernc.Driver, path string, opts Options) *connector {
 	}
 }
 
-// openError is the failure to open a connection to the database file at path.
+// openError is the failure to open a connection to a database file.
 type openError struct {
-	// path is the absolute path of the file.
+	// path is the absolute path of the file, or "" when the context of the open ended.
 	path string
-	// err is what the driver answered.
+	// err is what the driver answered, or the error of the context.
 	err error
 }
 
-// Error returns the path of the file and what the driver answered.
+// Error returns the path of the file, if any, and the error of the driver or the context.
 func (e *openError) Error() string {
+	if e.path == "" {
+		return fmt.Sprintf("dbkit: open the database: %v", e.err)
+	}
 	return fmt.Sprintf("dbkit: open the database file %s: %v", e.path, e.err)
 }
 
-// Unwrap returns what the driver answered.
+// Unwrap returns the error of the driver or the context.
 func (e *openError) Unwrap() error {
 	return e.err
 }
@@ -203,9 +206,9 @@ func contextEndError(ctx context.Context, busyErr error) error {
 		return ended(ctx, busyErr)
 	}
 	if cause := context.Cause(ctx); !errors.Is(cause, ctx.Err()) {
-		return fmt.Errorf("dbkit: open the database: %w: %w", cause, ctx.Err())
+		return &openError{err: fmt.Errorf("%w: %w", cause, ctx.Err())}
 	}
-	return fmt.Errorf("dbkit: open the database: %w", ctx.Err())
+	return &openError{err: ctx.Err()}
 }
 
 // ended returns err marked with the error of ctx once ctx has ended, and err as it is before.
