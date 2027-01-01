@@ -20,7 +20,7 @@ Releases of this module are tagged `dbkit/sqlite/vX.Y.Z`.
 - The module needs Go 1.27.5.
 - The error of `Open` for a missing database file without `Create` matches `fs.ErrNotExist`.
 - The error of a connection that fails to open names the database file, unless the database is busy or the context ended.
-- `Migrate` and `Snapshot` return that error without "read the database path" before it.
+- `Migrate` and `Snapshot` return an error that names the file without "read the database path" before it.
 
 ## [0.5.0] - 2026-12-01
 

@@ -26,7 +26,7 @@ func writeAccess(path string) error {
 	return nil
 }
 
-// writeAccessOnOldKernel returns what a kernel without faccessat2 answers to a write of this process to path.
+// writeAccessOnOldKernel returns the error of a write to path without faccessat2, judging a denial again by the mode.
 func writeAccessOnOldKernel(path string) error {
 	err := faccessat(unix.AT_FDCWD, path, unix.W_OK, 0)
 	if errors.Is(err, unix.EACCES) {

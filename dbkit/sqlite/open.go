@@ -213,7 +213,7 @@ func (e *missingFileError) Unwrap() error {
 	return fs.ErrNotExist
 }
 
-// checkFile returns the error for a path that is not a writable file, or for a file missing without create.
+// checkFile returns the error when the file at path cannot be the database file, or is missing without create.
 func checkFile(path string, create bool) error {
 	resolvedPath, info, err := resolvedFile(path)
 	switch {
