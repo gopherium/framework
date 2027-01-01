@@ -114,7 +114,7 @@ func (c *connector) openWaiting(ctx context.Context) (driver.Conn, error) {
 	for {
 		answer, isAnswered := c.openOnce(ctx)
 		if !isAnswered {
-			return nil, gaveUp(ctx, busyErr)
+			return nil, contextEndError(ctx, busyErr)
 		}
 		if answer.err == nil {
 			return answer.conn, nil
@@ -188,10 +188,10 @@ func (c *connector) leave(answer <-chan openAnswer) {
 	<-c.opening
 }
 
-// gaveUp returns the error of an open whose context ended before its try answered, marking the last busy error if any.
-func gaveUp(ctx context.Context, busy error) error {
-	if busy != nil {
-		return ended(ctx, busy)
+// contextEndError returns the error of an open whose context ended, marking busyErr, its last busy error, if any.
+func contextEndError(ctx context.Context, busyErr error) error {
+	if busyErr != nil {
+		return ended(ctx, busyErr)
 	}
 	if cause := context.Cause(ctx); !errors.Is(cause, ctx.Err()) {
 		return fmt.Errorf("dbkit: open the database: %w: %w", cause, ctx.Err())
