@@ -102,6 +102,12 @@ func (p listedPackage) languageVersion() string {
 	return version.Lang("go" + cmp.Or(p.Module.GoVersion, "1.16"))
 }
 
+// isForPlugins reports whether a plugin can use the package, unlike Go's internal and vendored ones and race detector.
+func (p listedPackage) isForPlugins() bool {
+	names := strings.Split(p.ImportPath, "/")
+	return !p.Standard || names[0] != "vendor" && !slices.Contains(names, "internal") && p.ImportPath != "runtime/race"
+}
+
 // folderInArchive returns the path that stands for the folder of a package of a downloaded module in its archive.
 func (p listedPackage) folderInArchive() string {
 	return p.Module.String() + strings.TrimPrefix(p.ImportPath, p.Module.Path)

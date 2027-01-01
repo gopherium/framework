@@ -125,6 +125,11 @@ func SourceNeedingSystemLibrary(name, library string) string {
 	return "package " + name + "\n\nimport _ \"unsafe\"\n\n//go:cgo_import_dynamic _ _ \"" + library + "\"\n"
 }
 
+// SourceWithLinkname returns a Go file of the package name in which the variable text stands for the symbol target.
+func SourceWithLinkname(name, target string) string {
+	return "package " + name + "\n\nimport _ \"unsafe\"\n\n//go:linkname text " + target + "\nvar text string\n"
+}
+
 // RunGo has the go command do what args say in folder, where it may change go.mod.
 func RunGo(folder string, args ...string) error {
 	cmd := exec.Command("go", args...)

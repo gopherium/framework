@@ -195,6 +195,17 @@ func TestAStoreAndAPluginHaveTheirVersionAndChecksum(t *testing.T) {
 	}
 }
 
+func TestModuleVersionsHasEachModuleAPluginBrings(t *testing.T) {
+	t.Parallel()
+	plugin := readPlugin(t, "poems", "v0.3.0")
+
+	got := plugin.ModuleVersions()
+
+	if want := map[string]string{"example.com/poems": "v0.3.0", "example.com/verses": "v0.2.0"}; !maps.Equal(got, want) {
+		t.Errorf("ModuleVersions() = %v, want %v", got, want)
+	}
+}
+
 func TestReadStoreAndReadPluginNameTheFolderTheyReject(t *testing.T) {
 	t.Parallel()
 	emptyFolder := t.TempDir()

@@ -47,6 +47,18 @@ Feature: Compiling a plugin against a store
     When it is compiled against the store
     Then it is rejected, and the error names the library and both versions
 
+  Scenario: A plugin gets the newer version of a library that another plugin brings
+    Given the plugin "songs", which uses version 0.3.0 of the library "verses"
+    And the module of the plugin "poems", which asks for version 0.2.0 of it
+    When it is compiled against the store with the library versions of "songs"
+    Then a program linked with both greets with version 0.3.0 of the library
+
+  Scenario: A plugin that needs a newer version of a library than another plugin brings is rejected
+    Given the plugin "poems", which uses version 0.2.0 of the library "verses"
+    And the module of the plugin "songs", which asks for version 0.3.0 of it
+    When it is compiled against the store with the library versions of "poems"
+    Then it is rejected, and the error names the library and both versions
+
   Scenario: A plugin that imports a library it does not require is rejected
     Given a plugin that imports a library no go.mod requires
     When it is compiled against the store
@@ -66,6 +78,11 @@ Feature: Compiling a plugin against a store
     Given a plugin that imports the package of the built-in plugin "welcome"
     When it is compiled against the store
     Then it is rejected, and the error names the package
+
+  Scenario: A plugin that takes a private variable of the program by a linkname line is rejected
+    Given a plugin with a linkname line for a private variable of the program
+    When it is compiled against the store
+    Then it is rejected, and the error names the package, the variable, the file and the line
 
   Scenario: A plugin with assembly is rejected
     Given a plugin with an assembly file

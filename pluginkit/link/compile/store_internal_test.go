@@ -93,6 +93,20 @@ func TestAFileThatIsNoProgramIsRejected(t *testing.T) {
 	}
 }
 
+func TestOnlyPackagesOfGoAreNotForPlugins(t *testing.T) {
+	for importPath, want := range map[string]bool{
+		"fmt": true, "runtime/trace": true, "runtime/race": false, "internal/fuzz": false,
+		"testing/internal/testdeps": false, "vendor/golang.org/x/net/quic": false,
+	} {
+		if got := (listedPackage{ImportPath: importPath, Standard: true}).isForPlugins(); got != want {
+			t.Errorf("isForPlugins() of the package %s of Go = %v, want %v", importPath, got, want)
+		}
+	}
+	if !(listedPackage{ImportPath: "example.com/greeter/internal/doorbell"}).isForPlugins() {
+		t.Error("isForPlugins() of an internal package of a program = false, want true")
+	}
+}
+
 func TestHasPathPrefixComparesWholeNames(t *testing.T) {
 	const sdkImport = "example.com/greeter/sdk"
 	for importPath, want := range map[string]bool{

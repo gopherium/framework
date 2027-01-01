@@ -24,12 +24,17 @@ import (
 // ErrNewerModuleNeeded reports a plugin that needs a newer version of a library than the program holds.
 var ErrNewerModuleNeeded = errors.New("the plugin needs a newer version of a library than the program holds")
 
+// ErrLibraryConflict reports a plugin that needs another version of a module than other plugins bring.
+var ErrLibraryConflict = errors.New("the plugin needs another version of a library than other plugins bring")
+
 // PluginSource is what a compiled plugin is made from.
 type PluginSource struct {
 	// StoreFolder holds the store of the program the plugin is for.
 	StoreFolder string
 	// ModulePath and Version name the module of the plugin, such as example.com/hello and v0.1.0.
 	ModulePath, Version string
+	// LibraryVersions are the versions of the modules other plugins for the store bring, by module path.
+	LibraryVersions map[string]string
 }
 
 // moduleAtVersion returns the module path and the version of the plugin, as the go command writes them.
@@ -61,6 +66,8 @@ type pluginCompiler struct {
 	store  *filelist.Store
 	// command runs in the work folder.
 	command goCommand
+	// sharedLibraryPaths name the libraries go.mod requires in the versions other plugins bring.
+	sharedLibraryPaths []string
 }
 
 // writeFiles writes the compiled plugin into the new folder.
@@ -96,7 +103,7 @@ func (c pluginCompiler) compilePackages(ctx context.Context, writer *filelist.Wr
 				EmbedFilesByPattern: filesByPattern(pkg.EmbedPatterns, pkg.EmbedFiles),
 			}, archives, file)
 			if err != nil {
-				return fmt.Errorf("the package %s did not compile with the libraries of version %s: %w",
+				return fmt.Errorf("the package %s did not compile with the libraries it gets for version %s: %w",
 					pkg.ImportPath, c.store.Version, err)
 			}
 			return nil
@@ -117,11 +124,13 @@ func (c pluginCompiler) checkLink(ctx context.Context, folder string) error {
 	return checkStaticallyLinked(programFile)
 }
 
-// modulesOf returns the module of each of packages once, by path.
+// modulesOf returns the module of each of packages outside the standard library once, by path.
 func modulesOf(packages []listedPackage) []filelist.Module {
 	modules := map[string]*listedModule{}
 	for _, pkg := range packages {
-		modules[pkg.Module.Path] = pkg.Module
+		if pkg.Module != nil {
+			modules[pkg.Module.Path] = pkg.Module
+		}
 	}
 	var sortedModules []filelist.Module
 	for _, path := range slices.Sorted(maps.Keys(modules)) {
@@ -141,12 +150,67 @@ func (c pluginCompiler) readPlugin(ctx context.Context) (string, []listedPackage
 	if err := cmp.Or(err, c.checkManifest(manifest)); err != nil {
 		return "", nil, fmt.Errorf("%s of %s: %w", filelist.ManifestFile, c.source.moduleAtVersion(), err)
 	}
-	packages, err := c.importedPackages(ctx, manifest.Backend)
-	if err := cmp.Or(err, c.checkBackend(manifest.Backend, packages), c.checkVersions(packages)); err != nil {
-		return "", nil, err
+	packages, err := c.readPackages(ctx, manifest.Backend)
+	return filepath.Join(folder, filelist.ManifestFile), packages, err
+}
+
+// readPackages returns the packages the plugin brings, with its libraries in the versions other plugins bring.
+func (c pluginCompiler) readPackages(ctx context.Context, backend string) ([]listedPackage, error) {
+	isTried := map[string]bool{"": true}
+	for {
+		packages, err := c.requiredPackages(ctx, backend)
+		if err != nil {
+			return nil, err
+		}
+		ownPackages, err := c.ownPackages(backend, packages)
+		if err == nil {
+			return ownPackages, nil
+		}
+		c.sharedLibraryPaths = c.sharedLibraryPathsOf(packages)
+		joinedPaths := strings.Join(c.sharedLibraryPaths, " ")
+		if isTried[joinedPaths] {
+			return nil, err
+		}
+		isTried[joinedPaths] = true
 	}
-	ownPackages, err := c.ownPackages(manifest.Backend, packages)
-	return filepath.Join(folder, filelist.ManifestFile), ownPackages, cmp.Or(err, c.checkRequirements(ctx))
+}
+
+// requiredPackages returns the packages backend imports, each from a module version that a go.mod requires.
+func (c pluginCompiler) requiredPackages(ctx context.Context, backend string) ([]listedPackage, error) {
+	packages, err := c.importedPackages(ctx, backend)
+	if err := cmp.Or(err, c.checkBackend(backend, packages)); err != nil {
+		return nil, err
+	}
+	return packages, c.checkRequirements(ctx)
+}
+
+// checkSharedVersions rejects a package from a module that other plugins bring in another version.
+func (c pluginCompiler) checkSharedVersions(packages []listedPackage) error {
+	for _, module := range modulesOf(packages) {
+		if version := c.sharedVersionOf(module.Path); version != "" && version != module.Version {
+			return fmt.Errorf("%w: %s %s, and they bring %s", ErrLibraryConflict, module.Path, module.Version, version)
+		}
+	}
+	return nil
+}
+
+// sharedLibraryPathsOf returns the paths of the libraries in packages that other plugins bring too.
+func (c pluginCompiler) sharedLibraryPathsOf(packages []listedPackage) []string {
+	var paths []string
+	for _, module := range modulesOf(packages) {
+		if module.Path != c.source.ModulePath && c.sharedVersionOf(module.Path) != "" {
+			paths = append(paths, module.Path)
+		}
+	}
+	return paths
+}
+
+// sharedVersionOf returns the version other plugins bring of the module path, empty for a module of the program.
+func (c pluginCompiler) sharedVersionOf(path string) string {
+	if _, isInProgram := c.moduleOfProgram(path); isInProgram {
+		return ""
+	}
+	return c.source.LibraryVersions[path]
 }
 
 // downloadModule has the go command download the module of the plugin and returns its folder.
@@ -161,7 +225,7 @@ func (c pluginCompiler) downloadModule(ctx context.Context) (string, error) {
 	return module.Dir, cmp.Or(writeErr, err)
 }
 
-// writeGoMod writes a go.mod that requires the plugin and each module of the program at the program's version.
+// writeGoMod writes a go.mod that requires the plugin, the modules of the program and the shared libraries.
 func (c pluginCompiler) writeGoMod() error {
 	lines := []string{
 		"module plugin-build", "go " + strings.TrimPrefix(c.store.BuildInfo.GoVersion, "go"),
@@ -169,6 +233,9 @@ func (c pluginCompiler) writeGoMod() error {
 	}
 	for _, module := range c.store.BuildInfo.Deps {
 		lines = append(lines, "require "+module.Path+" "+module.Version)
+	}
+	for _, path := range c.sharedLibraryPaths {
+		lines = append(lines, "require "+path+" "+c.source.LibraryVersions[path])
 	}
 	text := strings.Join(lines, "\n") + "\n"
 	return os.WriteFile(filepath.Join(c.command.folder, "go.mod"), []byte(text), 0o644)
@@ -192,7 +259,8 @@ func (c pluginCompiler) checkManifest(manifest wire.Manifest) error {
 // importedPackages returns the packages a program that imports backend gets, or rejects one changed since its download.
 func (c pluginCompiler) importedPackages(ctx context.Context, backend string) ([]listedPackage, error) {
 	importingText := fmt.Sprintf("package plugins\n\nimport _ %q\n", backend)
-	writeErr := os.WriteFile(filepath.Join(c.command.folder, "plugins.go"), []byte(importingText), 0o644)
+	importingFile := filepath.Join(c.command.folder, "plugins.go")
+	writeErr := cmp.Or(c.writeGoMod(), os.WriteFile(importingFile, []byte(importingText), 0o644))
 	packages, err := c.command.packages(ctx, ".")
 	if err == nil {
 		_, err = c.command.output(ctx, "mod", "verify")
@@ -266,6 +334,9 @@ func (c pluginCompiler) moduleOfProgram(path string) (programModule, bool) {
 
 // ownPackages returns those of packages that backend needs and the store lacks, and rejects one that does not fit.
 func (c pluginCompiler) ownPackages(backend string, packages []listedPackage) ([]listedPackage, error) {
+	if err := cmp.Or(c.checkSharedVersions(packages), c.checkVersions(packages)); err != nil {
+		return nil, err
+	}
 	var ownPackages []listedPackage
 	isNeeded := map[string]bool{backend: true}
 	for _, candidate := range slices.Backward(packages) {
@@ -288,7 +359,7 @@ func (c pluginCompiler) ownPackages(backend string, packages []listedPackage) ([
 	return ownPackages, nil
 }
 
-// checkPackage rejects a package that could not be linked beside the program.
+// checkPackage rejects a package that could not be linked beside the program or takes symbols that are not for it.
 func (c pluginCompiler) checkPackage(candidate listedPackage, isInStore bool) error {
 	otherFiles := slices.Concat(candidate.SFiles, candidate.SysoFiles)
 	module := cmp.Or(candidate.Module, &listedModule{})
@@ -306,7 +377,7 @@ func (c pluginCompiler) checkPackage(candidate listedPackage, isInStore bool) er
 		return fmt.Errorf("the package %s holds %s, and assembly and object files are not compiled",
 			candidate.ImportPath, strings.Join(otherFiles, ", "))
 	}
-	return nil
+	return c.checkLinknames(candidate)
 }
 
 // hasPathPrefix reports whether importPath is prefix or the path of a package below it.

@@ -35,6 +35,12 @@ func (w *world) useModule(name, version string) {
 	}
 }
 
+// useModuleWithVerses has the scenario compile the plugin called name that asks for version of the library verses.
+func (w *world) useModuleWithVerses(name, version string) {
+	w.errorTexts["both versions"] = append(w.errorTexts["both versions"], "v"+version)
+	w.useModule(name, moduleVersions[name+" "+version])
+}
+
 // addModule serves files as version of the plugin called name and has the scenario compile it.
 func (w *world) addModule(name, version string, files map[string]string) error {
 	w.useModule(name, version)
@@ -109,6 +115,16 @@ func (w *world) addPluginWithProgramImport(name string) error {
 		linktest.PluginFiles("importsprogram", importPath, greetingExpr, "example.com/greeter v1.4.0"))
 }
 
+// addPluginWithLinkname has the scenario compile a plugin that greets with a private variable of greeter.
+func (w *world) addPluginWithLinkname() error {
+	const variable = "example.com/greeter/internal/doorbell.doorCode"
+	w.errorTexts["the package"], w.errorTexts["the variable"] = []string{"example.com/readsprivate"}, []string{variable}
+	w.errorTexts["the file"], w.errorTexts["the line"] = []string{"text.go"}, []string{":5:"}
+	files := linktest.PluginFiles("readsprivate", "strings", "strings.ToUpper(text)")
+	files["text.go"] = linktest.SourceWithLinkname("readsprivate", variable)
+	return w.addModule("readsprivate", "v0.1.0", files)
+}
+
 // addPluginWithAssembly has the scenario compile a plugin with a package written in assembly.
 func (w *world) addPluginWithAssembly() error {
 	const importPath = "example.com/assembly/sums"
@@ -166,6 +182,17 @@ func (w *world) compilePlugin(ctx context.Context) {
 	}
 }
 
+// compilePluginBeside compiles the plugin of the scenario with the library versions of the plugin called name.
+func (w *world) compilePluginBeside(ctx context.Context, name string) error {
+	plugin, err := link.ReadPlugin(w.pluginFolders[name])
+	if err != nil {
+		return err
+	}
+	w.pluginSource.LibraryVersions = plugin.ModuleVersions()
+	w.compilePlugin(ctx)
+	return nil
+}
+
 // compilePluginTwice compiles the plugin of the scenario into two folders.
 func (w *world) compilePluginTwice(ctx context.Context) {
 	w.compilePlugin(ctx)
@@ -199,10 +226,21 @@ func (w *world) checkCompiledPluginPrints(ctx context.Context, text string) erro
 	return w.checkProgramPrints(text)
 }
 
+// checkBothPluginsUseVerses checks that one program greets with poems and songs, both with version of verses.
+func (w *world) checkBothPluginsUseVerses(ctx context.Context, version string) error {
+	if w.err != nil {
+		return w.err
+	}
+	w.linkPlugins(ctx, linktest.Variables, "poems", "songs")
+	verse := "Roses are red, says verses " + version + "."
+	return w.checkProgramPrints("poems says: "+verse, "songs says: La la la. "+verse)
+}
+
 // bindCompileSteps binds the steps that compile a plugin.
 func bindCompileSteps(sc *godog.ScenarioContext, w *world) {
 	sc.Step(`^the store of the program "greeter" 1\.4\.0$`, w.useSharedStore)
 	sc.Step(`^the module of the plugin "poems"(?:, with all three)?$`, func() { w.useModule("poems", "v0.3.0") })
+	sc.Step(`^the module of the plugin "([^"]*)", which asks for version ([0-9.]+) of it$`, w.useModuleWithVerses)
 	sc.Step(`^a plugin that asks for an older version of a library the program uses$`,
 		func() { w.useModule("hello", "v0.1.0") })
 	sc.Step(`^a plugin that asks for an older version of the SDK$`, w.addPluginWithOlderSDK)
@@ -216,6 +254,7 @@ func bindCompileSteps(sc *godog.ScenarioContext, w *world) {
 	sc.Step(`^a plugin that needs "([^"]*)" on the machine the program runs on$`, w.addPluginWithSystemLibrary)
 	sc.Step(`^a plugin that imports an internal package of the program$`, w.addPluginWithInternalImport)
 	sc.Step(`^a plugin that imports the package of the built-in plugin "([^"]*)"$`, w.addPluginWithProgramImport)
+	sc.Step(`^a plugin with a linkname line for a private variable of the program$`, w.addPluginWithLinkname)
 	sc.Step(`^a plugin with an assembly file$`, w.addPluginWithAssembly)
 	sc.Step(`^a plugin that calls a function the SDK does not have$`, w.addPluginCallingUnknownFunction)
 	sc.Step(`^a plugin whose manifest names a frontend$`, w.addPluginWithFrontend)
@@ -223,8 +262,10 @@ func bindCompileSteps(sc *godog.ScenarioContext, w *world) {
 	sc.Step(`^a plugin with the id of the built-in plugin "([^"]*)"$`, w.addPluginWithID)
 	sc.Step(`^version ([0-9.]+) of a plugin whose manifest says ([0-9.]+)$`, w.addPluginWithOtherVersion)
 	sc.Step(`^it is compiled against the store$`, w.compilePlugin)
+	sc.Step(`^it is compiled against the store with the library versions of "([^"]*)"$`, w.compilePluginBeside)
 	sc.Step(`^it is compiled against the store twice$`, w.compilePluginTwice)
 	sc.Step(`^the compiled plugin holds its two packages and the library$`, w.checkPoemsPackages)
+	sc.Step(`^a program linked with both greets with version ([0-9.]+) of the library$`, w.checkBothPluginsUseVerses)
 	sc.Step(`^a program linked with it greets with the text of the embedded file$`,
 		func(ctx context.Context) error { return w.checkCompiledPluginPrints(ctx, greetings["poems"]) })
 	sc.Step(`^a program linked with it uses the program's version$`,

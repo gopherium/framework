@@ -71,6 +71,29 @@ func TestAStoreHoldsThePackagesOfTheProgramAndThoseForPlugins(t *testing.T) {
 	}
 }
 
+func TestAStoreLeavesOutThePackagesOfGoThatAreNotForPlugins(t *testing.T) {
+	t.Parallel()
+	source := newStoreSource(t)
+	source.ExtraPackages = append(source.ExtraPackages, "crypto/ecdsa", "runtime/race", "testing/...")
+	store := writeStore(t, source)
+
+	for _, importPath := range []string{
+		"crypto/ecdsa", "vendor/golang.org/x/crypto/cryptobyte", "crypto/internal/fips140/nistec/fiat",
+		"testing/iotest", "internal/sysinfo",
+	} {
+		if store.Archives[importPath] == "" {
+			t.Errorf("the store holds no package %s, which is for plugins or for a package it holds", importPath)
+		}
+	}
+	for _, importPath := range []string{
+		"runtime/race", "runtime/race/internal/amd64v1", "testing/internal/testdeps", "internal/fuzz",
+	} {
+		if archive := store.Archives[importPath]; archive != "" {
+			t.Errorf("the store holds %s for %s, which neither the program nor a plugin needs", archive, importPath)
+		}
+	}
+}
+
 func TestAStoreHoldsWhatALinkCompilesAgain(t *testing.T) {
 	t.Parallel()
 	store := writeStore(t, newStoreSource(t))

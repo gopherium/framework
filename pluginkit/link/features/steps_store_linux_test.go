@@ -15,6 +15,7 @@ import (
 
 	"github.com/gopherium/framework/pluginkit/link"
 	"github.com/gopherium/framework/pluginkit/link/compile"
+	"github.com/gopherium/framework/pluginkit/link/internal/filelist"
 	"github.com/gopherium/framework/pluginkit/link/internal/linktest"
 )
 
@@ -44,6 +45,11 @@ func (w *world) buildProgramWithUnlistedVariable() error {
 func (w *world) requireNewerLibrary() error {
 	w.errorTexts["both versions"] = []string{"v0.2.0", "v0.3.0"}
 	return linktest.RunGo(w.storeSource.ModuleFolder, "get", "example.com/words@v0.3.0")
+}
+
+// addExtraPackages has the store of the program hold the package path and all below it, for plugins.
+func (w *world) addExtraPackages(path string) {
+	w.storeSource.ExtraPackages = append(w.storeSource.ExtraPackages, path+"/...")
 }
 
 // makeStore makes a store of the program and keeps its checksum.
@@ -80,6 +86,21 @@ func (w *world) checkStoreIdentity(version string) error {
 	return nil
 }
 
+// checkPackageInStore checks that the package importPath is in the store when isWanted, and that it is not otherwise.
+func (w *world) checkPackageInStore(importPath string, isWanted bool) error {
+	if w.err != nil {
+		return w.err
+	}
+	store, err := filelist.ReadStore(w.storeFolder)
+	if err != nil {
+		return err
+	}
+	if isInStore := store.Archives[importPath] != ""; isInStore != isWanted {
+		return fmt.Errorf("the package %s is in the store: %t, want %t", importPath, isInStore, isWanted)
+	}
+	return nil
+}
+
 // checkNoStore checks that the folder of the store is gone.
 func (w *world) checkNoStore() error {
 	if _, err := os.Stat(w.storeFolder); !errors.Is(err, fs.ErrNotExist) {
@@ -97,8 +118,13 @@ func bindStoreSteps(sc *godog.ScenarioContext, w *world) {
 		w.buildProgramWithUnlistedVariable)
 	sc.Step(`^the program "greeter" built with version 0\.2\.0 of the library "words"$`, w.buildProgram)
 	sc.Step(`^its source asks for version 0\.3\.0 of "words" since then$`, w.requireNewerLibrary)
+	sc.Step(`^a plugin may import "([^"]*)" and all packages below it$`, w.addExtraPackages)
 	sc.Step(`^its store is made$`, w.makeStore)
 	sc.Step(`^its store is made twice$`, w.makeStoreTwice)
 	sc.Step(`^the store names the version ([0-9.]+), the commit and the platform of the program$`, w.checkStoreIdentity)
+	sc.Step(`^the store holds "([^"]*)"(?:, which "[^"]*" imports)?$`,
+		func(importPath string) error { return w.checkPackageInStore(importPath, true) })
+	sc.Step(`^the store does not hold "([^"]*)"$`,
+		func(importPath string) error { return w.checkPackageInStore(importPath, false) })
 	sc.Step(`^there is no store$`, w.checkNoStore)
 }

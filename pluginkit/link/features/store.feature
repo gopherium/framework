@@ -16,6 +16,14 @@ Feature: Keeping the compiled packages of a program in a store
     When its store is made twice
     Then both have the same checksum
 
+  Scenario: A store leaves out the packages of Go that are not for plugins
+    Given the program "greeter" 1.4.0 and its source
+    And a plugin may import "testing" and all packages below it
+    When its store is made
+    Then the store holds "testing/iotest"
+    And the store holds "internal/sysinfo", which "testing" imports
+    And the store does not hold "testing/internal/testdeps"
+
   Scenario: A program built with settings a store cannot repeat is rejected
     Given the program "greeter" built with debug information
     When its store is made

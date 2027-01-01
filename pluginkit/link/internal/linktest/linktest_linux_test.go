@@ -158,6 +158,26 @@ func TestASourceNeedingASystemLibraryGivesAProgramThatNeedsIt(t *testing.T) {
 	}
 }
 
+func TestASourceWithALinknameReadsAPrivateVariable(t *testing.T) {
+	folder, programFile := filepath.Join(t.TempDir(), "source"), filepath.Join(t.TempDir(), "greeter")
+	source := linktest.SourceWithLinkname("main", "example.com/greeter/internal/doorbell.doorCode") +
+		"\nfunc init() { println(text) }\n"
+	err := errors.Join(
+		linktest.WriteGreeterSource(folder),
+		os.WriteFile(filepath.Join(folder, "cmd", "greeter", "text.go"), []byte(source), 0o644),
+		linktest.BuildGreeter(folder, programFile, linktest.ReleaseFlags...),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := exec.Command(programFile).CombinedOutput()
+
+	if err != nil || !strings.HasPrefix(string(out), "184467235\n") {
+		t.Errorf("greeter printed %q, %v, want the code of the door first", out, err)
+	}
+}
+
 func TestAnAddedModuleIsServed(t *testing.T) {
 	files := map[string]string{"go.mod": "module example.com/added\n\ngo 1.27\n", "added.go": "package added\n"}
 	if err := linktest.AddModule("example.com/added", "v0.1.0", files); err != nil {

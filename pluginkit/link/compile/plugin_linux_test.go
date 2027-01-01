@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,8 +41,13 @@ func readStore(t *testing.T) *filelist.Store {
 // writePlugin compiles version of the plugin module path against store into a new folder and returns the plugin.
 func writePlugin(t *testing.T, store *filelist.Store, path, version string) *filelist.Plugin {
 	t.Helper()
+	return writePluginOf(t, compile.PluginSource{StoreFolder: store.Folder, ModulePath: path, Version: version})
+}
+
+// writePluginOf compiles the plugin of source into a new folder and returns the plugin.
+func writePluginOf(t *testing.T, source compile.PluginSource) *filelist.Plugin {
+	t.Helper()
 	folder := filepath.Join(t.TempDir(), "plugin")
-	source := compile.PluginSource{StoreFolder: store.Folder, ModulePath: path, Version: version}
 	if err := compile.WritePlugin(t.Context(), source, folder); err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +56,15 @@ func writePlugin(t *testing.T, store *filelist.Store, path, version string) *fil
 		t.Fatal(err)
 	}
 	return plugin
+}
+
+// modulesOf returns each module the plugin brings with its version, by path.
+func modulesOf(plugin *filelist.Plugin) []string {
+	var modules []string
+	for _, module := range plugin.Modules {
+		modules = append(modules, module.Path+" "+module.Version)
+	}
+	return modules
 }
 
 func TestAPluginHoldsOnlyThePackagesItBrings(t *testing.T) {
@@ -74,15 +89,14 @@ func TestAPluginNamesTheModulesItBrings(t *testing.T) {
 
 	plugin := writePlugin(t, readStore(t), "example.com/poems", "v0.3.0")
 
-	var modules []string
 	for _, module := range plugin.Modules {
-		modules = append(modules, module.Path+" "+module.Version)
 		if !strings.HasPrefix(module.Sum, "h1:") {
 			t.Errorf("the sum of %s is %q, want one of Go's", module.Path, module.Sum)
 		}
 	}
-	if want := []string{"example.com/poems v0.3.0", "example.com/verses v0.2.0"}; !slices.Equal(modules, want) {
-		t.Errorf("the plugin names the modules %q, want %q", modules, want)
+	got, want := modulesOf(plugin), []string{"example.com/poems v0.3.0", "example.com/verses v0.2.0"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the plugin names the modules %q, want %q", got, want)
 	}
 }
 
@@ -104,8 +118,10 @@ type rejectedPlugin struct {
 	modules                      []string
 	// changedFiles replace files of a plugin that fits, and an empty text leaves the file out.
 	changedFiles map[string]string
-	wantErr      error
-	wantTexts    []string
+	// libraryVersions are the versions of the modules other plugins bring.
+	libraryVersions map[string]string
+	wantErr         error
+	wantTexts       []string
 }
 
 // source returns what the plugin is compiled from against store, after its module is served.
@@ -118,7 +134,9 @@ func (p rejectedPlugin) source(t *testing.T, store *filelist.Store) compile.Plug
 	if err := linktest.AddModule("example.com/"+p.id, "v0.1.0", files); err != nil {
 		t.Fatal(err)
 	}
-	return compile.PluginSource{StoreFolder: store.Folder, ModulePath: "example.com/" + p.id, Version: "v0.1.0"}
+	return compile.PluginSource{
+		StoreFolder: store.Folder, ModulePath: "example.com/" + p.id, Version: "v0.1.0", LibraryVersions: p.libraryVersions,
+	}
 }
 
 // checkPluginsAreRejected checks that WritePlugin rejects each of plugins and leaves no folder.
@@ -235,6 +253,93 @@ func TestAPluginThatImportsAPackageOutOfItsReachIsRejected(t *testing.T) {
 	})
 }
 
+func TestAPluginWithALinknameLineOutOfItsReachIsRejected(t *testing.T) {
+	t.Parallel()
+	const doorCode = "example.com/greeter/internal/doorbell.doorCode"
+	const welcomeText = "example.com/greeter/plugins/welcome.text"
+	err := errors.Join(
+		linktest.AddModule("example.com/doorcodes", "v0.0.9", map[string]string{
+			"go.mod":  "module example.com/doorcodes\n\ngo 1.27\n",
+			"text.go": "package doorcodes\n\nfunc First() string { return \"\" }\n",
+		}),
+		linktest.AddModule("example.com/doorcodes", "v0.1.0", map[string]string{
+			"go.mod":  "module example.com/doorcodes\n\ngo 1.27\n",
+			"text.go": linktest.SourceWithLinkname("doorcodes", doorCode) + "\nfunc First() string { return text }\n",
+		}),
+		linktest.AddModule("example.com/greeter/plugins", "v0.1.0", map[string]string{
+			"go.mod":        "module example.com/greeter/plugins\n\ngo 1.27\n",
+			"texts/text.go": linktest.SourceWithLinkname("texts", welcomeText) + "\nfunc First() string { return text }\n",
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPluginsAreRejected(t, map[string]rejectedPlugin{
+		"the plugin names a private variable of the program": {
+			id: "readsprivate", changedFiles: map[string]string{
+				"text.go": linktest.SourceWithLinkname("readsprivate", doorCode),
+			},
+			wantTexts: []string{"the package example.com/readsprivate", doorCode, "text.go:5:1"},
+		},
+		"the plugin names a private variable of the program after a carriage return": {
+			id: "readsaftercr", changedFiles: map[string]string{
+				"text.go": strings.Replace(linktest.SourceWithLinkname("readsaftercr", doorCode), " "+doorCode, "\r"+doorCode, 1),
+			},
+			wantTexts: []string{"the package example.com/readsaftercr", doorCode, "text.go:5:1"},
+		},
+		"a library the plugin brings names a private variable of the program": {
+			id: "libraryreadsprivate", importPath: "example.com/doorcodes", greetingExpr: "doorcodes.First()",
+			modules:   []string{"example.com/doorcodes v0.1.0"},
+			wantTexts: []string{"the package example.com/doorcodes", doorCode, "text.go:5:1"},
+		},
+		"the version of a library other plugins bring names a private variable of the program": {
+			id: "othersreadprivate", importPath: "example.com/doorcodes", greetingExpr: "doorcodes.First()",
+			modules:         []string{"example.com/doorcodes v0.0.9"},
+			libraryVersions: map[string]string{"example.com/doorcodes": "v0.1.0"},
+			wantTexts:       []string{"the package example.com/doorcodes", doorCode, "text.go:5:1"},
+		},
+		"a library whose path lies below the program names a private variable of the program": {
+			id: "nestedreadsprivate", importPath: "example.com/greeter/plugins/texts", greetingExpr: "texts.First()",
+			modules:   []string{"example.com/greeter/plugins v0.1.0"},
+			wantTexts: []string{"the package example.com/greeter/plugins/texts", welcomeText, "text.go:5:1"},
+		},
+	})
+}
+
+func TestAPluginWithLinknameLinesInItsReachStillFits(t *testing.T) {
+	t.Parallel()
+	store := readStore(t)
+	files := linktest.PluginFiles("linksitself", "example.com/linksitself/texts", "texts.Title + text")
+	files["text.go"] = linktest.SourceWithLinkname("linksitself", "example.com/linksitself/texts.first")
+	files["texts/texts.go"] = sourceWithLinknamesInReach
+	if err := linktest.AddModule("example.com/linksitself", "v0.1.0", files); err != nil {
+		t.Fatal(err)
+	}
+
+	plugin := writePlugin(t, store, "example.com/linksitself", "v0.1.0")
+
+	got, want := len(plugin.Archives), 2
+	if got != want {
+		t.Errorf("the plugin holds %d packages, want %d", got, want)
+	}
+}
+
+// sourceWithLinknamesInReach is a package that calls a function of the runtime and marks a variable for its own module.
+const sourceWithLinknamesInReach = `package texts
+
+import _ "unsafe"
+
+const Title = "The first text: "
+
+//go:linkname first
+var first = "a line"
+
+//go:linkname nanotime runtime.nanotime
+func nanotime() int64
+
+var startTime = nanotime()
+`
+
 func TestAPluginWithALibraryNoGoModRequiresIsRejected(t *testing.T) {
 	t.Parallel()
 	err := errors.Join(
@@ -283,6 +388,12 @@ func TestAPluginWithALibraryNoGoModRequiresIsRejected(t *testing.T) {
 			id: "unrequiredindirect", importPath: "example.com/concert", greetingExpr: "concert.Text",
 			modules:   []string{"example.com/concert v0.1.0", "example.com/ballads v0.1.0"},
 			wantTexts: []string{"that a go.mod requires", "package example.com/unrequired:"},
+		},
+		"the version of a library other plugins bring imports a library no go.mod requires": {
+			id: "unrequiredbyothers", importPath: "example.com/ballads", greetingExpr: "ballads.Text",
+			modules:         []string{"example.com/ballads v0.1.0"},
+			libraryVersions: map[string]string{"example.com/ballads": "v0.2.0"},
+			wantTexts:       []string{"that a go.mod requires", "package example.com/unrequired:"},
 		},
 	})
 }
@@ -333,7 +444,7 @@ func TestAPluginWithCodeThatDoesNotFitIsRejected(t *testing.T) {
 		"it uses a function the program's version of a library no longer has": {
 			id: "lostfunction", importPath: "example.com/words", greetingExpr: "words.OldGreeting(deps.Name)",
 			modules:   []string{"example.com/words v0.1.0"},
-			wantTexts: []string{"undefined: words.OldGreeting", "with the libraries of version 1.4.0"},
+			wantTexts: []string{"undefined: words.OldGreeting", "with the libraries it gets for version 1.4.0"},
 		},
 		"it declares a function with no body": {
 			id: "missingbody", changedFiles: map[string]string{"sums.go": "package missingbody\n\nfunc sum() int\n"},
@@ -535,6 +646,169 @@ func TestALibraryOfAPluginHasTheVersionItsOtherLibraryNeeds(t *testing.T) {
 	if !slices.ContainsFunc(plugin.Modules, isNewerVerses) {
 		t.Errorf("the plugin names the modules %v, want example.com/verses v0.3.0 among them", plugin.Modules)
 	}
+}
+
+func TestAPluginGetsTheLibraryVersionsOtherPluginsBring(t *testing.T) {
+	t.Parallel()
+	store := readStore(t)
+	err := errors.Join(
+		addLibrary("tenors", "v0.1.0", ""),
+		addLibrary("tenors", "v0.2.0", ""),
+		addLibrary("altos", "v0.1.0", "example.com/tenors v0.2.0"),
+		addLibrary("altos", "v0.2.0", ""),
+		addLibrary("choir", "v0.1.0", "example.com/tenors v0.2.0"),
+		addLibrary("choir", "v0.2.0", "example.com/altos v0.1.0"),
+		linktest.AddModule("example.com/olderchoir", "v0.1.0",
+			linktest.PluginFiles("olderchoir", "example.com/choir", "choir.Text", "example.com/choir v0.1.0")),
+		linktest.AddModule("example.com/basses", "v0.1.0", map[string]string{
+			"go.mod":    "module example.com/basses\n\ngo 1.27\n",
+			"basses.go": "package basses\n\nconst Text = \"\"\n\nfunc seven() int64\n",
+			"seven.s":   "TEXT ·seven(SB), $0-8\n\tMOVQ $7, ret+0(FP)\n\tRET\n",
+		}),
+		addLibrary("basses", "v0.2.0", ""),
+		linktest.AddModule("example.com/olderbasses", "v0.1.0",
+			linktest.PluginFiles("olderbasses", "example.com/basses", "basses.Text", "example.com/basses v0.1.0")),
+		addLibrary("trios", "v0.1.0", ""),
+		linktest.AddModule("example.com/trios", "v0.2.0", map[string]string{
+			"go.mod":   "module example.com/trios\n\ngo 1.27\n\nrequire example.com/words v0.3.0\n",
+			"trios.go": "package trios\n\nconst Text = \"\"\n",
+		}),
+		addLibrary("duets", "v0.1.0", "example.com/trios v0.1.0"),
+		linktest.AddModule("example.com/duets", "v0.2.0", map[string]string{
+			"go.mod":   "module example.com/duets\n\ngo 1.27\n\nrequire example.com/words v0.2.0\n",
+			"duets.go": "package duets\n\nimport _ \"example.com/words\"\n\nconst Text = \"\"\n",
+		}),
+		addLibrary("solos", "v0.1.0", "example.com/duets v0.1.0"),
+		linktest.AddModule("example.com/olderduets", "v0.1.0",
+			linktest.PluginFiles("olderduets", "example.com/solos", "solos.Text", "example.com/solos v0.1.0")),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := map[string]struct {
+		modulePath, version string
+		libraryVersions     map[string]string
+		wantModules         []string
+	}{
+		"a newer version of its library": {
+			modulePath: "example.com/poems", version: "v0.3.0",
+			libraryVersions: map[string]string{"example.com/verses": "v0.3.0"},
+			wantModules:     []string{"example.com/poems v0.3.0", "example.com/verses v0.3.0"},
+		},
+		"a newer version of its library, which needs other libraries": {
+			modulePath: "example.com/olderchoir", version: "v0.1.0",
+			libraryVersions: map[string]string{
+				"example.com/altos": "v0.2.0", "example.com/choir": "v0.2.0", "example.com/tenors": "v0.1.0",
+			},
+			wantModules: []string{"example.com/altos v0.2.0", "example.com/choir v0.2.0", "example.com/olderchoir v0.1.0"},
+		},
+		"a newer version of its library, whose older version holds assembly": {
+			modulePath: "example.com/olderbasses", version: "v0.1.0",
+			libraryVersions: map[string]string{"example.com/basses": "v0.2.0"},
+			wantModules:     []string{"example.com/basses v0.2.0", "example.com/olderbasses v0.1.0"},
+		},
+		"a newer version of its library, which no longer uses a library that needs a newer one of the program": {
+			modulePath: "example.com/olderduets", version: "v0.1.0",
+			libraryVersions: map[string]string{"example.com/duets": "v0.2.0", "example.com/trios": "v0.2.0"},
+			wantModules:     []string{"example.com/duets v0.2.0", "example.com/olderduets v0.1.0", "example.com/solos v0.1.0"},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			plugin := writePluginOf(t, compile.PluginSource{
+				StoreFolder: store.Folder, ModulePath: tc.modulePath, Version: tc.version, LibraryVersions: tc.libraryVersions,
+			})
+
+			if got := modulesOf(plugin); !slices.Equal(got, tc.wantModules) {
+				t.Errorf("the plugin names the modules %q, want %q", got, tc.wantModules)
+			}
+		})
+	}
+}
+
+// addLibrary serves version of the library called name, which needs the module in requirement, if any, and its Text.
+func addLibrary(name, version, requirement string) error {
+	goMod, text := "module example.com/"+name+"\n\ngo 1.27\n", "package "+name+"\n\n"
+	if requirement == "" {
+		text += "const Text = \"" + version + "\"\n"
+	} else {
+		importPath, _, _ := strings.Cut(requirement, " ")
+		goMod += "\nrequire " + requirement + "\n"
+		text += "import \"" + importPath + "\"\n\nconst Text = " + path.Base(importPath) + ".Text\n"
+	}
+	return linktest.AddModule("example.com/"+name, version, map[string]string{"go.mod": goMod, name + ".go": text})
+}
+
+func TestLibraryVersionsAPluginCannotUseChangeNothing(t *testing.T) {
+	t.Parallel()
+	store := readStore(t)
+	err := linktest.AddModule("example.com/needsnewerwords", "v0.1.0", map[string]string{
+		"go.mod": "module example.com/needsnewerwords\n\ngo 1.27\n\nrequire example.com/words v0.3.0\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := compile.PluginSource{StoreFolder: store.Folder, ModulePath: "example.com/letters", Version: "v0.1.0"}
+	want := writePluginOf(t, source).Checksum
+	source.LibraryVersions = map[string]string{
+		"example.com/letters": "v0.1.0", "example.com/words": "v0.3.0", "example.com/needsnewerwords": "v0.1.0",
+	}
+
+	if got := writePluginOf(t, source).Checksum; got != want {
+		t.Errorf("the plugin has the checksum %s, want %s as without the versions", got, want)
+	}
+}
+
+func TestAPluginThatCannotHaveTheVersionsOfOtherPluginsIsRejected(t *testing.T) {
+	t.Parallel()
+	err := errors.Join(
+		addLibrary("sopranos", "v0.1.0", ""),
+		addLibrary("sopranos", "v0.2.0", ""),
+		addLibrary("arias", "v0.1.0", "example.com/sopranos v0.2.0"),
+		addLibrary("hymns", "v0.1.0", ""),
+		linktest.AddModule("example.com/hymns", "v0.2.0", map[string]string{
+			"go.mod":   "module example.com/hymns\n\ngo 1.27\n\nrequire example.com/words v0.3.0\n",
+			"hymns.go": "package hymns\n\nimport \"example.com/words\"\n\nvar Text = words.Greeting(\"\")\n",
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPluginsAreRejected(t, map[string]rejectedPlugin{
+		"it needs a newer version of a library": {
+			id: "newerthanothers", importPath: "example.com/sopranos", greetingExpr: "sopranos.Text",
+			modules:         []string{"example.com/sopranos v0.2.0"},
+			libraryVersions: map[string]string{"example.com/sopranos": "v0.1.0"},
+			wantErr:         compile.ErrLibraryConflict, wantTexts: []string{"example.com/sopranos", "v0.1.0", "v0.2.0"},
+		},
+		"its library needs a newer version of another library": {
+			id: "libraryneedsnewer", importPath: "example.com/arias", greetingExpr: "arias.Text",
+			modules:         []string{"example.com/arias v0.1.0"},
+			libraryVersions: map[string]string{"example.com/arias": "v0.1.0", "example.com/sopranos": "v0.1.0"},
+			wantErr:         compile.ErrLibraryConflict, wantTexts: []string{"example.com/sopranos", "v0.1.0", "v0.2.0"},
+		},
+		"other plugins bring an older version of it": {
+			id: "olderasalibrary", libraryVersions: map[string]string{"example.com/olderasalibrary": "v0.0.9"},
+			wantErr: compile.ErrLibraryConflict, wantTexts: []string{"example.com/olderasalibrary", "v0.1.0", "v0.0.9"},
+		},
+		"other plugins bring a newer version of it": {
+			id: "newerasalibrary", libraryVersions: map[string]string{"example.com/newerasalibrary": "v0.2.0"},
+			wantErr: compile.ErrLibraryConflict, wantTexts: []string{"example.com/newerasalibrary", "v0.1.0", "v0.2.0"},
+		},
+		"only other plugins require a library it imports": {
+			id: "requiredbyothers", importPath: "example.com/sopranos", greetingExpr: "sopranos.Text",
+			libraryVersions: map[string]string{"example.com/sopranos": "v0.1.0"},
+			wantTexts:       []string{"that a go.mod requires", "package example.com/sopranos:"},
+		},
+		"its library needs a newer library of the program in the version they bring": {
+			id: "newerwithothers", importPath: "example.com/hymns", greetingExpr: "hymns.Text",
+			modules:         []string{"example.com/hymns v0.1.0"},
+			libraryVersions: map[string]string{"example.com/hymns": "v0.2.0"},
+			wantErr:         compile.ErrNewerModuleNeeded, wantTexts: []string{"example.com/words", "v0.2.0", "v0.3.0"},
+		},
+	})
 }
 
 func TestAPluginTheProgramHoldsAlreadyIsRejected(t *testing.T) {
