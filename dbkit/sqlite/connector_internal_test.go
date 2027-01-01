@@ -55,6 +55,8 @@ const (
 	internalOpenFailed = "dbkit: open the database file /srv/site/site.db: "
 	// internalFreeTakes is how many times a test takes the free opening slot under an ended context.
 	internalFreeTakes = 64
+	// internalTimedOutOpens is how many opens a test runs whose context ends as their busy timeout passes.
+	internalTimedOutOpens = 64
 )
 
 var (
@@ -732,6 +734,24 @@ func TestASlowBusyOpenStopsDuringTheTryItsContextEnded(t *testing.T) {
 	}
 }
 
+func TestABusyOpenEndingWithItsContextAtTheBusyTimeoutMatchesBoth(t *testing.T) {
+	t.Parallel()
+
+	busy := internalBusyError(t)
+	for range internalTimedOutOpens {
+		ctx, cancel := context.WithCancel(t.Context())
+		c := internalWaiting(time.Nanosecond, internalUnreachedWait, func(string) (driver.Conn, error) {
+			return nil, &internalCancelingError{cancel: cancel, err: busy}
+		})
+
+		_, err := c.Connect(ctx)
+
+		if !errors.Is(err, context.Canceled) || !errors.Is(Classify(err), dbkit.ErrBusy) {
+			t.Fatalf("Connect() error = %v, want it to match both context.Canceled and dbkit.ErrBusy", err)
+		}
+	}
+}
+
 func TestAHandleRunsOneOpenAtATime(t *testing.T) {
 	t.Parallel()
 
@@ -879,6 +899,8 @@ func TestAnOpenEndingDuringALaterTryMarksTheLastBusyError(t *testing.T) {
 type internalCancelingError struct {
 	// cancel cancels the context.
 	cancel context.CancelFunc
+	// err is the error it wraps, nil when it wraps none.
+	err error
 }
 
 // Error returns the text of the error.
@@ -886,10 +908,10 @@ func (e *internalCancelingError) Error() string {
 	return "connector test: the open failed on purpose"
 }
 
-// As cancels the context and reports that the error is of no other type.
-func (e *internalCancelingError) As(any) bool {
+// Unwrap cancels the context and returns the wrapped error.
+func (e *internalCancelingError) Unwrap() error {
 	e.cancel()
-	return false
+	return e.err
 }
 
 func TestAnOpenFailingAsItsContextEndsAnswersTheContextError(t *testing.T) {

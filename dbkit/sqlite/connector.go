@@ -124,7 +124,7 @@ func (c *connector) openWaiting(ctx context.Context) (driver.Conn, error) {
 		case <-ctx.Done():
 			return nil, ended(ctx, busyErr)
 		case <-deadline.C:
-			return nil, busyErr
+			return nil, ended(ctx, busyErr)
 		case <-poll.C:
 		}
 	}
