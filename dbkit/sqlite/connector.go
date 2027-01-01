@@ -94,17 +94,10 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.optimize(ctx, conn.(driver.ExecerContext)); err != nil {
-		err = errors.Join(err, conn.Close())
-		if ctx.Err() != nil {
-			return nil, err
-		}
-		return nil, &openError{path: c.path, err: err}
-	}
 	return seam.Wrap(c.path, conn), nil
 }
 
-// openWaiting opens one connection, trying again every busy poll while busy, until the busy timeout passes or ctx ends.
+// openWaiting opens one connection, trying again while busy until the busy timeout or ctx ends, and optimizes it.
 func (c *connector) openWaiting(ctx context.Context) (driver.Conn, error) {
 	deadline := time.NewTimer(c.busyTimeout)
 	defer deadline.Stop()
@@ -117,10 +110,10 @@ func (c *connector) openWaiting(ctx context.Context) (driver.Conn, error) {
 			return nil, contextEndError(ctx, busyErr)
 		}
 		if answer.err == nil {
-			return answer.conn, nil
+			return c.optimizeOrClose(ctx, answer.conn, busyErr)
 		}
 		if !errors.Is(Classify(answer.err), dbkit.ErrBusy) {
-			return nil, &openError{path: c.path, err: answer.err}
+			return nil, c.openFailure(ctx, answer.err, busyErr)
 		}
 		busyErr = answer.err
 		poll.Reset(c.busyPoll)
@@ -132,6 +125,22 @@ func (c *connector) openWaiting(ctx context.Context) (driver.Conn, error) {
 		case <-poll.C:
 		}
 	}
+}
+
+// optimizeOrClose optimizes conn and returns it, or closes it and returns the failure, marking busyErr once ctx ended.
+func (c *connector) optimizeOrClose(ctx context.Context, conn driver.Conn, busyErr error) (driver.Conn, error) {
+	if err := c.optimize(ctx, conn.(driver.ExecerContext)); err != nil {
+		return nil, c.openFailure(ctx, errors.Join(err, conn.Close()), busyErr)
+	}
+	return conn, nil
+}
+
+// openFailure returns err with the path of the file, or the error of ctx once it has ended, marking busyErr if any.
+func (c *connector) openFailure(ctx context.Context, err, busyErr error) error {
+	if ctx.Err() != nil {
+		return contextEndError(ctx, busyErr)
+	}
+	return &openError{path: c.path, err: err}
 }
 
 // openAnswer is what one try of open answered.

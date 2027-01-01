@@ -567,24 +567,49 @@ func TestAFailedStepClosesTheConnection(t *testing.T) {
 	}
 }
 
-func TestAnEndedContextKeepsTheStepErrorAsItIs(t *testing.T) {
+// internalContextEndCase is a Connect that fails as its context ends.
+type internalContextEndCase struct {
+	// name names the tries before the one that fails.
+	name string
+	// busyTries is how many tries answer busy before the one that fails.
+	busyTries int32
+	// want is the text of the error.
+	want string
+}
+
+// internalContextEndCases returns a case without a busy try and a case whose first try answers busyErr.
+func internalContextEndCases(busyErr error) []internalContextEndCase {
+	return []internalContextEndCase{
+		{"no busy try before", 0, internalOpenEnded + context.Canceled.Error()},
+		{"a busy try before", 1, busyErr.Error() + ": " + context.Canceled.Error()},
+	}
+}
+
+func TestAStepFailingAsItsContextEndsAnswersTheContextError(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(t.Context())
-	fake := &internalConn{fail: map[string]error{internalOptimize: context.Canceled}, after: func(query string) {
-		if query == internalOptimize {
-			cancel()
-		}
-	}}
-	c, _ := internalConnector(fake, nil)
+	busyErr := internalBusyError(t)
+	for _, tc := range internalContextEndCases(busyErr) {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			fake := &internalConn{fail: map[string]error{internalOptimize: errStepFailed}, after: func(query string) {
+				if query == internalOptimize {
+					cancel()
+				}
+			}}
+			open, _ := internalBusyFirst(busyErr, tc.busyTries, fake)
+			c := internalWaiting(internalUnreachedWait, internalBusyPoll, open)
 
-	_, err := c.Connect(ctx)
+			_, err := c.Connect(ctx)
 
-	if !errors.Is(err, context.Canceled) || err.Error() != context.Canceled.Error() {
-		t.Errorf("Connect() error = %v, want only %q", err, context.Canceled)
-	}
-	if !fake.closed {
-		t.Errorf("closed = %v, want the connection closed", fake.closed)
+			if !errors.Is(err, context.Canceled) || err.Error() != tc.want {
+				t.Errorf("Connect() error = %v, want %q", err, tc.want)
+			}
+			if !fake.closed {
+				t.Errorf("closed = %v, want the connection closed", fake.closed)
+			}
+		})
 	}
 }
 
@@ -846,6 +871,51 @@ func TestAnOpenEndingDuringALaterTryMarksTheLastBusyError(t *testing.T) {
 
 	if want := busy.Error() + ": " + context.Canceled.Error(); !errors.Is(err, busy) || err.Error() != want {
 		t.Errorf("Connect() error = %v, want %q, the last busy error marked with the context's", err, want)
+	}
+}
+
+// internalCancelingError is the error of an open that cancels a context once Classify reads it.
+type internalCancelingError struct {
+	// cancel cancels the context.
+	cancel context.CancelFunc
+}
+
+// Error returns the text of the error.
+func (e *internalCancelingError) Error() string {
+	return "connector test: the open failed on purpose"
+}
+
+// As cancels the context and reports that the error is of no other type.
+func (e *internalCancelingError) As(any) bool {
+	e.cancel()
+	return false
+}
+
+func TestAnOpenFailingAsItsContextEndsAnswersTheContextError(t *testing.T) {
+	t.Parallel()
+
+	busyErr := internalBusyError(t)
+	for _, tc := range internalContextEndCases(busyErr) {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			var tries atomic.Int32
+			c := internalWaiting(internalUnreachedWait, internalBusyPoll, func(string) (driver.Conn, error) {
+				if tries.Add(1) <= tc.busyTries {
+					return nil, busyErr
+				}
+				return nil, &internalCancelingError{cancel: cancel}
+			})
+
+			conn, err := c.Connect(ctx)
+
+			if conn != nil || !errors.Is(err, context.Canceled) {
+				t.Errorf("Connect() = %v, %v, want nil and context.Canceled", conn, err)
+			}
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("Connect() error = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 
