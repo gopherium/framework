@@ -112,12 +112,28 @@ func readProgram(ctx context.Context, source StoreSource, workFolder string) (re
 	if err != nil {
 		return releasedProgram{}, err
 	}
+	packages = neededPackages(packages)
 	isMain := func(p listedPackage) bool { return p.ImportPath == buildInfo.Path }
 	mainPackage := packages[slices.IndexFunc(packages, isMain)]
 	files, err := sourceFiles(source, mainPackage)
 	return releasedProgram{
 		buildInfo: buildInfo, toolFolder: toolFolder, packages: packages, mainPackage: mainPackage, sourceFiles: files,
 	}, cmp.Or(err, checkModules(packages, buildInfo.Deps))
+}
+
+// neededPackages returns those of packages, each after the ones it imports, that are for plugins or for a needed one.
+func neededPackages(packages []listedPackage) []listedPackage {
+	isNeeded := map[string]bool{}
+	for _, pkg := range slices.Backward(packages) {
+		if !isNeeded[pkg.ImportPath] && !pkg.isForPlugins() {
+			continue
+		}
+		isNeeded[pkg.ImportPath] = true
+		for _, importPath := range pkg.Imports {
+			isNeeded[importPath] = true
+		}
+	}
+	return slices.DeleteFunc(packages, func(p listedPackage) bool { return !isNeeded[p.ImportPath] })
 }
 
 // writeFiles writes the store of the program, made from source, into the new folder.
