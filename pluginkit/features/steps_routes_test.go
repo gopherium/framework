@@ -98,7 +98,7 @@ type routeWorld struct {
 	middlewareRan    atomic.Bool
 	server           *httptest.Server
 	client           *http.Client
-	served           sync.WaitGroup
+	handlerLock      sync.RWMutex
 	mu               sync.Mutex
 	failures         []pluginkit.RouteFailure
 	calls            []error
@@ -330,11 +330,11 @@ func (w *routeWorld) handlerOf(plugin servedPlugin) http.Handler {
 	})
 }
 
-// counted serves next, counting the request until next returns or panics.
-func (w *routeWorld) counted(next http.Handler) http.Handler {
+// trackedHandler serves next, holding handlerLock for reading until next returns or panics.
+func (w *routeWorld) trackedHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
-		w.served.Add(1)
-		defer w.served.Done()
+		w.handlerLock.RLock()
+		defer w.handlerLock.RUnlock()
 		next.ServeHTTP(writer, r)
 	})
 }
@@ -348,7 +348,7 @@ func (w *routeWorld) start() {
 			public = []string{plugin.path}
 		}
 		protected := pluginkit.Protect(plugin.id, w.handlerOf(plugin), public, w.settings())
-		mux.Handle("/"+plugin.id+"/", http.StripPrefix("/"+plugin.id, w.counted(protected)))
+		mux.Handle("/"+plugin.id+"/", http.StripPrefix("/"+plugin.id, w.trackedHandler(protected)))
 	}
 	w.server = httptest.NewUnstartedServer(mux)
 	w.server.Config.ErrorLog = log.New(io.Discard, "", 0)
@@ -388,11 +388,12 @@ func (w *routeWorld) stop(ctx context.Context, _ *godog.Scenario, _ error) (cont
 	return ctx, nil
 }
 
-// settled waits until every request the server took has left its handler.
-func (w *routeWorld) settled() error {
+// waitForHandlers waits until every handler that began has returned.
+func (w *routeWorld) waitForHandlers() error {
 	done := make(chan struct{})
 	go func() {
-		w.served.Wait()
+		w.handlerLock.Lock()
+		defer w.handlerLock.Unlock()
 		close(done)
 	}()
 	select {
@@ -445,7 +446,7 @@ func (w *routeWorld) answerCut() error {
 
 // reportHoldsOne checks that the report holds exactly one failure, of the plugin id for the request, and keeps it.
 func (w *routeWorld) reportHoldsOne(id, method, path, how string) error {
-	if err := w.settled(); err != nil {
+	if err := w.waitForHandlers(); err != nil {
 		return err
 	}
 	w.mu.Lock()
@@ -476,7 +477,7 @@ func (w *routeWorld) failureReads(text string) error {
 
 // reportHoldsNothing checks that no failure was reported.
 func (w *routeWorld) reportHoldsNothing() error {
-	if err := w.settled(); err != nil {
+	if err := w.waitForHandlers(); err != nil {
 		return err
 	}
 	w.mu.Lock()
