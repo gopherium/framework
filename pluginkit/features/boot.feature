@@ -118,6 +118,16 @@ Feature: Booting plugins and pausing the one that fails
     Then "events" and "feed" started, in that order
     And the store records "feed" as active with no error
 
+  Scenario: A command registers the plugins a boot registers and writes nothing
+    Given the compiled plugins "events", "feed", "gallery", "forum" and "news"
+    And the store records "events" as active
+    And the store records "feed" as paused at "start" with "no route table"
+    And the store records "gallery" as inactive
+    And the store records "forum" as not installed
+    When a command of the application registers its plugins
+    Then the Register of "events", "feed" and "news" ran, in that order
+    And the store was not written
+
   Scenario: A paused plugin that now starts is active again with no step and no error
     Given the compiled plugins "events" and "feed"
     And the store records "events" as active

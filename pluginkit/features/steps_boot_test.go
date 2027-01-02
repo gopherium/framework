@@ -273,6 +273,16 @@ func (w *bootWorld) turnOn(id string) error {
 	return w.openStore().Activate(w.t.Context(), id)
 }
 
+// registerForCommand registers the plugins a boot registers, as a command of the application does.
+func (w *bootWorld) registerForCommand() error {
+	records, err := w.openStore().Records(w.t.Context())
+	if err != nil {
+		return err
+	}
+	pluginkit.RegisterEach(pluginkit.EntriesToRegister(w.entries(), records), func(id string) string { return id })
+	return nil
+}
+
 // bootPlugins boots the compiled plugins as an application does, noting what started and how the boot ended.
 func (w *bootWorld) bootPlugins() error {
 	ctx, cancel := context.WithCancel(w.t.Context())
@@ -374,6 +384,14 @@ func (w *bootWorld) notWritten() error {
 	return nil
 }
 
+// registeredInOrder checks that exactly the Registers of the plugins of list ran, in order.
+func (w *bootWorld) registeredInOrder(list string) error {
+	if want := names(list); !slices.Equal(w.registered, want) {
+		return fmt.Errorf("the Register of %q ran, want %q", w.registered, want)
+	}
+	return nil
+}
+
 // neverRegistered checks that the Register of the plugin id was not called.
 func (w *bootWorld) neverRegistered(id string) error {
 	if slices.Contains(w.registered, id) {
@@ -423,15 +441,17 @@ func givenBoot(sc *godog.ScenarioContext, w *bootWorld) {
 	sc.Step(`^the store fails to write with "([^"]*)"$`, w.writeFails)
 }
 
-// thenBoot registers the step that boots and the steps that check what the boot did.
+// thenBoot registers the steps that run a boot or a command and the steps that check what it did.
 func thenBoot(sc *godog.ScenarioContext, w *bootWorld) {
 	sc.Step(`^the application boots its plugins$`, w.bootPlugins)
+	sc.Step(`^a command of the application registers its plugins$`, w.registerForCommand)
 	sc.Step(`^((?:"[^"]*"(?:, | and )?)+) started(?:, in that order)?$`, w.startedInOrder)
 	sc.Step(`^"([^"]*)" never started$`, w.neverStarted)
 	sc.Step(`^the store records "([^"]*)" as (active|inactive|not installed) with no error$`, w.recordsClean)
 	sc.Step(`^the store records "([^"]*)" as (active|inactive|not installed) with no step and no error$`, w.recordsClean)
 	sc.Step(`^the store was not written$`, w.notWritten)
 	sc.Step(`^the store holds no record of "([^"]*)"$`, w.noRecordOf)
+	sc.Step(`^the Register of (.+) ran, in that order$`, w.registeredInOrder)
 	sc.Step(`^the Register of "([^"]*)" never ran$`, w.neverRegistered)
 	sc.Step(`^the boot reports that its context ended$`, w.contextEnded)
 	sc.Step(`^the boot fails with: (.+)$`, w.failedWith)

@@ -30,27 +30,39 @@ func NewBoot(ctx context.Context, store PluginStore) (*Boot, error) {
 // Register records each new entry active, registers the active and paused ones, and pauses each that fails.
 func Register[D any, P interface{ ID() string }](ctx context.Context, boot *Boot, entries []Registration[D, P],
 	depsFor func(id string) D) (RegisterOutcome[P], error) {
-	wanted, err := admitted(ctx, boot, entries)
-	if err != nil {
+	if err := activateNewEntries(ctx, boot, entries); err != nil {
 		return RegisterOutcome[P]{}, err
 	}
-	outcome := RegisterEach(wanted, depsFor)
+	outcome := RegisterEach(EntriesToRegister(entries, boot.records), depsFor)
 	return outcome, boot.pauseEach(ctx, outcome.Failed)
 }
 
-// admitted returns the entries boot registers, in order, recording each new one active.
-func admitted[D, P any](ctx context.Context, boot *Boot, entries []Registration[D, P]) ([]Registration[D, P], error) {
-	var wanted []Registration[D, P]
+// activateNewEntries marks each entry boot holds no record of as active, in order.
+func activateNewEntries[D, P any](ctx context.Context, boot *Boot, entries []Registration[D, P]) error {
 	for _, entry := range entries {
-		registers, err := boot.admit(ctx, entry.ID)
-		if err != nil {
-			return nil, err
+		if _, ok := boot.records[entry.ID]; ok {
+			continue
 		}
-		if registers {
-			wanted = append(wanted, entry)
+		if err := boot.activate(ctx, entry.ID); err != nil {
+			return err
 		}
 	}
-	return wanted, nil
+	return nil
+}
+
+// EntriesToRegister returns the entries a boot registers, in order: each one active, paused or not in records.
+func EntriesToRegister[D, P any](entries []Registration[D, P], records map[string]PluginRecord) []Registration[D, P] {
+	var registrations []Registration[D, P]
+	for _, entry := range entries {
+		state := PluginActive
+		if record, ok := records[entry.ID]; ok {
+			state = record.State
+		}
+		if state == PluginActive || state == PluginPaused {
+			registrations = append(registrations, entry)
+		}
+	}
+	return registrations
 }
 
 // pauseEach pauses each failed plugin but one whose migration record failed, and none once ctx ended.
@@ -67,14 +79,6 @@ func (b *Boot) pauseEach(ctx context.Context, failures []Failure) error {
 		}
 	}
 	return nil
-}
-
-// admit records the plugin id active when boot has never seen it, and reports whether a boot registers it.
-func (b *Boot) admit(ctx context.Context, id string) (bool, error) {
-	if record, known := b.records[id]; known {
-		return record.State == PluginActive || record.State == PluginPaused, nil
-	}
-	return true, b.activate(ctx, id)
 }
 
 // Pause pauses the plugin the failure names, recording its step and its reason apart.

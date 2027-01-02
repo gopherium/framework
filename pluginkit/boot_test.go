@@ -106,6 +106,15 @@ func storedRecords(t *testing.T, store *countingStore) map[string]pluginkit.Plug
 	return records
 }
 
+// entryIDs returns the id of each entry, in order.
+func entryIDs(entries []pluginkit.Registration[listedDeps, *listedPlugin]) []string {
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		ids = append(ids, entry.ID)
+	}
+	return ids
+}
+
 // registerAll registers entries on boot, stopping t when the boot fails.
 func registerAll(t *testing.T, boot *pluginkit.Boot,
 	entries ...pluginkit.Registration[listedDeps, *listedPlugin]) pluginkit.RegisterOutcome[*listedPlugin] {
@@ -153,6 +162,50 @@ func TestNewBootNamesAStoreThatCannotRead(t *testing.T) {
 			if boot != nil {
 				t.Errorf("NewBoot() = %v, want no boot", boot)
 			}
+		})
+	}
+}
+
+func TestEntriesToRegisterKeepsActivePausedAndNewPluginsInOrder(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		records map[string]pluginkit.PluginRecord
+		want    []string
+	}{
+		"no records": {nil, []string{"gallery", "events", "feed"}},
+		"an active, a paused and a new plugin": {
+			recordsOf(record("gallery", pluginkit.PluginActive), record("events", pluginkit.PluginPaused)),
+			[]string{"gallery", "events", "feed"},
+		},
+		"an inactive plugin": {
+			recordsOf(record("events", pluginkit.PluginInactive)), []string{"gallery", "feed"},
+		},
+		"a plugin not installed": {
+			recordsOf(record("gallery", pluginkit.PluginNotInstalled)), []string{"events", "feed"},
+		},
+		"a plugin in a state the package does not name": {
+			recordsOf(record("feed", "archived")), []string{"gallery", "events"},
+		},
+		"only inactive plugins": {
+			recordsOf(record("gallery", pluginkit.PluginInactive), record("events", pluginkit.PluginInactive),
+				record("feed", pluginkit.PluginInactive)),
+			[]string{},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var calls []string
+			entries := []pluginkit.Registration[listedDeps, *listedPlugin]{
+				entry("gallery", &calls, succeeds), entry("events", &calls, succeeds), entry("feed", &calls, succeeds),
+			}
+
+			got := pluginkit.EntriesToRegister(entries, tc.records)
+
+			wantEqual(t, "entries to register", entryIDs(got), tc.want)
+			wantEqual(t, "entries passed in", entryIDs(entries), []string{"gallery", "events", "feed"})
 		})
 	}
 }
@@ -247,6 +300,24 @@ func TestRegisterNamesAStoreThatCannotWrite(t *testing.T) {
 			wantEqual(t, "calls", calls, tc.calling)
 		})
 	}
+}
+
+func TestRegisterRegistersNothingWhenANewPluginCannotBeRecorded(t *testing.T) {
+	t.Parallel()
+
+	var calls []string
+	store := storeOf(record("events", pluginkit.PluginActive))
+	boot := newBoot(t, store)
+	store.writeErr = errors.New("connection dropped")
+
+	outcome, err := pluginkit.Register(t.Context(), boot, []pluginkit.Registration[listedDeps, *listedPlugin]{
+		entry("events", &calls, succeeds), entry("feed", &calls, succeeds), entry("gallery", &calls, succeeds),
+	}, depsOf(&calls))
+
+	assertErrorText(t, err, "pluginkit: activate feed: connection dropped")
+	wantEqual(t, "outcome", outcome, pluginkit.RegisterOutcome[*listedPlugin]{})
+	wantEqual(t, "calls", calls, []string(nil))
+	wantEqual(t, "writes", store.writes, []string{"activate feed"})
 }
 
 func TestRegisterPausesNothingWhenTheContextEnded(t *testing.T) {
