@@ -6,7 +6,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"math"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -58,10 +62,18 @@ func (e *PoolSizeSettingError) Unwrap() error {
 	return dbkit.ErrAddress
 }
 
+// lockTimeoutKey is the PostgreSQL setting that caps each wait for a lock.
+const lockTimeoutKey = "lock_timeout"
+
+// maxLockTimeout is the longest lock timeout PostgreSQL accepts.
+const maxLockTimeout = math.MaxInt32 * time.Millisecond
+
 // Options configures one PostgreSQL pool. MaxConns is required.
 type Options struct {
 	// MaxConns caps the connections the pool and its database/sql view hold together, from 2 to 2147483647.
 	MaxConns int
+	// LockTimeout caps each lock wait in PostgreSQL, from 1ms to 596h31m23.647s. Zero keeps the address or server setting.
+	LockTimeout time.Duration
 }
 
 // check returns the error for the first option Open refuses.
@@ -71,6 +83,10 @@ func (o Options) check() error {
 		return fmt.Errorf("dbkit: the option MaxConns must be 2 or more, got %d", o.MaxConns)
 	case o.MaxConns > math.MaxInt32:
 		return fmt.Errorf("dbkit: the option MaxConns must be %d or less, got %d", math.MaxInt32, o.MaxConns)
+	case o.LockTimeout != 0 && o.LockTimeout < time.Millisecond:
+		return fmt.Errorf("dbkit: the option LockTimeout must be zero or 1ms or more, got %v", o.LockTimeout)
+	case o.LockTimeout > maxLockTimeout:
+		return fmt.Errorf("dbkit: the option LockTimeout must be %v or less, got %v", maxLockTimeout, o.LockTimeout)
 	}
 	return nil
 }
@@ -98,8 +114,17 @@ func Open(address string, opts Options) (*Handle, error) {
 	config.MaxConns = int32(opts.MaxConns)
 	config.MinConns = 0
 	config.MinIdleConns = 0
+	if opts.LockTimeout > 0 {
+		setLockTimeout(config.ConnConfig.RuntimeParams, opts.LockTimeout)
+	}
 	pool := must(pgxpool.NewWithConfig(context.Background(), config))
 	return &Handle{Pool: pool, DB: stdlib.OpenDBFromPool(pool)}, nil
+}
+
+// setLockTimeout sets lock_timeout in params to timeout in whole milliseconds, in place of every spelling of the key.
+func setLockTimeout(params map[string]string, timeout time.Duration) {
+	maps.DeleteFunc(params, func(key, _ string) bool { return strings.EqualFold(key, lockTimeoutKey) })
+	params[lockTimeoutKey] = strconv.FormatInt(timeout.Milliseconds(), 10)
 }
 
 // poolConfig returns pgx's pool configuration of address, or the error for a pool setting Open refuses.

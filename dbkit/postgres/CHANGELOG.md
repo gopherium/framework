@@ -12,6 +12,7 @@ Releases of this module are tagged `dbkit/postgres/vX.Y.Z`.
 
 ### Added
 
+- `Options.LockTimeout`, which caps each lock wait in PostgreSQL on every connection. Zero keeps the address or server setting. `Migrate` still waits for another `Migrate` to finish.
 - `PoolSizeSettingError`, whose `Key` names the pool size setting that `Open` rejects in an address.
 - `Migrations.StatementsByVersion`, a statement for each SQL migration version, which `Migrate` runs in the version's own transaction.
 
