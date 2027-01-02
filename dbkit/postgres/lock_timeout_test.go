@@ -91,8 +91,11 @@ func TestOpenRejectsALockTimeoutOutOfRange(t *testing.T) {
 			h, err := postgres.Open(openUnreachable(t),
 				postgres.Options{MaxConns: openMaxConns, LockTimeout: c.lockTimeout})
 
-			if err == nil || err.Error() != c.want || h != nil {
-				t.Errorf("Open() = %v, %v, want nil and %q", h, err, c.want)
+			if h != nil {
+				t.Errorf("Open() returned a handle, want nil")
+			}
+			if err == nil || err.Error() != c.want {
+				t.Errorf("Open() error = %v, want %q", err, c.want)
 			}
 		})
 	}
