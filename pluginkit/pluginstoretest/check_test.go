@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/gopherium/framework/pluginkit"
@@ -43,6 +45,94 @@ type unreadableStore struct {
 // Records answers the store's failure.
 func (unreadableStore) Records(context.Context) (map[string]pluginkit.PluginRecord, error) {
 	return nil, errors.New("connection dropped")
+}
+
+// faultyStore is a store in memory whose fault changes the records after each write.
+type faultyStore struct {
+	*Memory
+	fault func(before, after map[string]pluginkit.PluginRecord)
+}
+
+// Activate activates id, then applies the fault.
+func (s faultyStore) Activate(ctx context.Context, id string) error {
+	return s.writeWithFault(func() error { return s.Memory.Activate(ctx, id) })
+}
+
+// Pause pauses id at step with reason, then applies the fault.
+func (s faultyStore) Pause(ctx context.Context, id string, step pluginkit.Step, reason string) error {
+	return s.writeWithFault(func() error { return s.Memory.Pause(ctx, id, step, reason) })
+}
+
+// writeWithFault runs write, then applies the fault to the records it left.
+func (s faultyStore) writeWithFault(write func() error) error {
+	before := maps.Clone(s.records)
+	err := write()
+	s.fault(before, s.records)
+	return err
+}
+
+// dropNewRecords removes each record the store did not hold before the write.
+func dropNewRecords(before, after map[string]pluginkit.PluginRecord) {
+	maps.DeleteFunc(after, func(id string, _ pluginkit.PluginRecord) bool {
+		_, ok := before[id]
+		return !ok
+	})
+}
+
+// dropUnchangedRecords removes each record the write left as it was.
+func dropUnchangedRecords(before, after map[string]pluginkit.PluginRecord) {
+	maps.DeleteFunc(after, func(id string, record pluginkit.PluginRecord) bool { return before[id] == record })
+}
+
+// restoreOldFailures gives each record the store held before the write its old step and error back.
+func restoreOldFailures(before, after map[string]pluginkit.PluginRecord) {
+	for id, oldRecord := range before {
+		record := after[id]
+		record.Step, record.LastError = oldRecord.Step, oldRecord.LastError
+		after[id] = record
+	}
+}
+
+// clearUnknownSteps removes the step of each record whose step no boot names.
+func clearUnknownSteps(_, after map[string]pluginkit.PluginRecord) {
+	bootSteps := []pluginkit.Step{pluginkit.StepRegister, pluginkit.StepMigrate, pluginkit.StepRecord, pluginkit.StepStart}
+	for id, record := range after {
+		if !slices.Contains(bootSteps, record.Step) {
+			record.Step = ""
+			after[id] = record
+		}
+	}
+}
+
+func TestEachContractCheckCatchesAStoreThatBreaksIt(t *testing.T) {
+	checks := contractChecks()
+	storesByCheck := map[string]pluginkit.PluginStore{
+		"an empty store holds no record":                                   NewMemory(activeRecord("feed")),
+		"one read answers every plugin by its id":                          faultyStore{NewMemory(), dropUnchangedRecords},
+		"activating a plugin it never saw records it active":               faultyStore{NewMemory(), dropNewRecords},
+		"activating an active plugin keeps it active":                      faultyStore{NewMemory(), dropUnchangedRecords},
+		"activating a paused plugin clears its step and its error":         faultyStore{NewMemory(), restoreOldFailures},
+		"activating a plugin keeps every other record":                     faultyStore{NewMemory(), dropUnchangedRecords},
+		"pausing a plugin it never saw records its step and its error":     faultyStore{NewMemory(), dropNewRecords},
+		"pausing an active plugin keeps its failure":                       faultyStore{NewMemory(), restoreOldFailures},
+		"pausing a paused plugin keeps the newer step and the newer error": faultyStore{NewMemory(), restoreOldFailures},
+		"a step word the store never saw is kept as written":               faultyStore{NewMemory(), clearUnknownSteps},
+	}
+	if len(storesByCheck) != len(checks) {
+		t.Fatalf("%d broken stores for %d checks, want one for each check", len(storesByCheck), len(checks))
+	}
+
+	for name, store := range storesByCheck {
+		t.Run(name, func(t *testing.T) {
+			r := &failureRecorder{}
+
+			checks[name](r, store)
+
+			if len(r.failures) == 0 {
+				t.Errorf("the check passed a store that breaks it")
+			}
+		})
+	}
 }
 
 func TestFailOnWriteErrorReportsTheWriteTheStoreRejected(t *testing.T) {
