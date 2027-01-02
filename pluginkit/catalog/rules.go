@@ -21,7 +21,7 @@ var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[
 // didPattern matches a decentralized identifier as the W3C defines it, such as did:web:example.com.
 var didPattern = regexp.MustCompile(`^did:[a-z0-9]+:(:*([A-Za-z0-9._-]|%[0-9A-Fa-f]{2}))+$`)
 
-// Rules is what a repository asks of a plugin before it lists it. Empty Rules let no new plugin pass.
+// Rules is what a repository asks of a plugin, apart from its sources and builds. Empty Rules let no new plugin pass.
 type Rules struct {
 	// ReservedIDs and ReservedNames are what no new plugin can be called, such as the plugins a program has built in.
 	ReservedIDs, ReservedNames []string
