@@ -160,6 +160,25 @@ func TestLockTimeoutEndsAWaitAsBusy(t *testing.T) {
 	}
 }
 
+func TestMigrateWaitsForAnotherMigratePastTheLockTimeout(t *testing.T) {
+	t.Parallel()
+
+	address := openFresh(t)
+	h := mustOpenWithLockTimeout(t, address, openShortWait)
+	holder := migrateHoldLock(t, address)
+	ran := make(chan error, 1)
+
+	go func() { ran <- postgres.Migrate(t.Context(), h.DB, migrateValid()) }()
+
+	migrateAwaitTry(t, holder, ran)
+	if err := holder.Close(t.Context()); err != nil {
+		t.Fatalf("release goose's lock: %v", err)
+	}
+	if err := <-ran; err != nil {
+		t.Errorf("Migrate() error = %v, want nil once the lock is free", err)
+	}
+}
+
 func TestMigrateUndoesAVersionThatReachesTheLockTimeout(t *testing.T) {
 	t.Parallel()
 
