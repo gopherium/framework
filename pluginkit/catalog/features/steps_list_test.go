@@ -48,6 +48,8 @@ type repositoryWorld struct {
 	timestampExpires time.Time
 	// listSigner and timestampSigner are the keys the files are signed with, whatever the program trusts.
 	listSigner, timestampSigner ed25519.PrivateKey
+	// hasUnknownField gives the first plugin of the list a field the program does not know.
+	hasUnknownField bool
 	// changeFiles changes the signed files, by path, before the web server sends them.
 	changeFiles func(files map[string][]byte)
 	// isListEndless makes the web server send the list without an end.
@@ -98,19 +100,30 @@ func (w *repositoryWorld) changeLetter() {
 	}
 }
 
+// replaceText returns the signed file with newText in place of the first oldText, signed again with key.
+func (w *repositoryWorld) replaceText(file []byte, oldText, newText string, key ed25519.PrivateKey) []byte {
+	_, content, _ := bytes.Cut(file, []byte("\n"))
+	if !bytes.Contains(content, []byte(oldText)) {
+		w.t.Fatalf("the file has no %s, but is %s", oldText, content)
+	}
+	content = bytes.Replace(content, []byte(oldText), []byte(newText), 1)
+	return slices.Concat([]byte(signature.Sign(key, sha512.Sum384(content))), []byte("\n"), content)
+}
+
 // setTimestampFormat gives the timestamp file another format and signs it again.
 func (w *repositoryWorld) setTimestampFormat(format string) {
 	w.changeFiles = func(files map[string][]byte) {
-		_, content, _ := bytes.Cut(files[catalog.TimestampPath], []byte("\n"))
-		content = bytes.Replace(content, []byte(`"format":1`), []byte(`"format":`+format), 1)
-		fileSignature := signature.Sign(w.timestampSigner, sha512.Sum384(content))
-		files[catalog.TimestampPath] = slices.Concat([]byte(fileSignature), []byte("\n"), content)
+		files[catalog.TimestampPath] = w.replaceText(
+			files[catalog.TimestampPath], `"format":1`, `"format":`+format, w.timestampSigner)
 	}
 }
 
 // signFiles returns the files of the repository by path, as the web server sends them.
 func (w *repositoryWorld) signFiles() (map[string][]byte, error) {
 	listFile := catalogtest.SignList(w.t, w.list, w.listSigner)
+	if w.hasUnknownField {
+		listFile = w.replaceText(listFile, `"plugins":[{`, `"plugins":[{"rating":{"stars":5},`, w.listSigner)
+	}
 	signer := catalog.Signer{
 		ListKeys: []ed25519.PublicKey{w.listSigner.Public().(ed25519.PublicKey)}, MaxListSize: int64(len(listFile)),
 	}
@@ -250,6 +263,7 @@ func bindListSteps(sc *godog.ScenarioContext, w *repositoryWorld) {
 	})
 	sc.Step(`^its timestamp file is valid until (\S+)$`, w.setTimestampExpiry)
 	sc.Step(`^its list is valid until (\S+)$`, w.setListExpiry)
+	sc.Step(`^the plugin has a field the program does not know$`, func() { w.hasUnknownField = true })
 	sc.Step(`^one letter of the list was changed$`, w.changeLetter)
 	sc.Step(`^its timestamp file has the format (\d+)$`, w.setTimestampFormat)
 	sc.Step(`^the web server never stops sending the list$`, func() { w.isListEndless = true })

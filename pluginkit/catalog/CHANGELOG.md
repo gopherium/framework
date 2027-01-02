@@ -17,7 +17,7 @@ Releases of this module are tagged `pluginkit/catalog/vX.Y.Z`.
 - `List.Plugin` finds a plugin, which has a description, authors, security contacts, a license and the address of its source, and a date for each version.
 - A plugin can have a decentralized identifier (DID), and each of its versions the archive of its source.
 - `List.Search` finds the open plugins of a list by their words or one of their authors, the nearest first.
-- `ReadList` reads a list file that a trusted key signed.
+- `ReadList` reads a list file that a trusted key signed, and skips each field it does not know.
 - `Rules.CheckPlugin` checks the id, the DID, the texts, the authors, the security contacts, the license and the versions of a plugin before a repository lists it.
 - `Signer` checks a list against the last one before it signs it, and signs the timestamp file. `catalogtest.SignList` signs any list for a test.
 - The package `signature` signs and checks files in FAIR's wire format, with Ed25519 and P-256 keys written as Multikeys.

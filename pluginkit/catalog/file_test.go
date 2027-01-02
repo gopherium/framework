@@ -48,6 +48,28 @@ func TestAListFileIsReadWithEveryField(t *testing.T) {
 	}
 }
 
+func TestAFieldTheProgramDoesNotKnowIsSkipped(t *testing.T) {
+	t.Parallel()
+
+	listFile := signText(`{"type": "list", "format": 1, "serial": 20, "themes": [{"id": "dark"}], "plugins": [{
+		"id": "events", "rating": {"stars": 5},
+		"authors": [{"name": "Maria Perez", "email": "maria@example.com"}],
+		"security": [{"url": "https://example.com/maria/security", "languages": ["en"]}],
+		"versions": [{"version": "0.0.1", "signature": 7}]
+	}]}`, listKey)
+
+	list, err := catalog.ReadList(listFile, publicKeys(listKey))
+
+	want := &catalog.List{Serial: 20, Plugins: []catalog.Plugin{{
+		ID: "events", Authors: []catalog.Author{{Name: "Maria Perez"}},
+		SecurityContacts: []catalog.SecurityContact{{URL: "https://example.com/maria/security"}},
+		Versions:         []catalog.PluginVersion{{Version: "0.0.1"}},
+	}}}
+	if err != nil || !reflect.DeepEqual(list, want) {
+		t.Errorf("ReadList() = %+v, %v, want %+v", list, err, want)
+	}
+}
+
 func TestTheListFileHasNoSourceForAVersionWithoutOne(t *testing.T) {
 	t.Parallel()
 
