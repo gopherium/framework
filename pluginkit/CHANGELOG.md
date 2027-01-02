@@ -19,6 +19,9 @@ Releases of this module are tagged `pluginkit/vX.Y.Z`. Releases up to
 - `plugintest.LifecycleFindings` checks the promises of the plugin contract from a plugin's own tests, each check on a new plugin within a time limit the application passes, and answers one `Finding` per broken promise with its rule, problem and fix.
 - `wire.CheckID` checks one manifest's id against the reserved ids and the generated wiring, as `Load` does.
 - `migrationstoretest.Run` checks any `MigrationStore` against the contract a host relies on, and `migrationstoretest.NewMemory` is a store in memory that keeps it.
+- `PluginStore` gains `Deactivate`, which marks a plugin inactive and clears its step and its error, a breaking change for every store. `pluginstoretest.Run` checks it.
+- `EntriesToRegister` returns the entries a boot registers, each one active, paused or with no record, so a command that calls `RegisterEach` can leave out the same plugins as a boot.
+- `pluginstoretest.Run` also fails a store whose write changes the records of other plugins, and one that loses a plugin paused again with the same failure.
 
 ## 0.13.0 - 2026-12-01
 
