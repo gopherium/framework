@@ -3,6 +3,7 @@
 package catalog_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,7 +15,7 @@ func newRules() catalog.Rules {
 	return catalog.Rules{
 		ReservedIDs: []string{"feed"}, ReservedNames: []string{"RSS Feed"},
 		AllowedLicenses: []string{"Apache-2.0", "MIT"},
-		MaxIDLength:     20, MaxNameLength: 30, MaxDescriptionLength: 60,
+		MaxIDLength:     20, MaxDIDLength: 40, MaxNameLength: 30, MaxDescriptionLength: 60,
 	}
 }
 
@@ -22,8 +23,9 @@ func newRules() catalog.Rules {
 func newPlugin(id, name string, versions ...string) catalog.Plugin {
 	plugin := catalog.Plugin{
 		ID: id, Name: name, Description: "Shows photos.", License: "MIT",
-		Author:    catalog.Author{Name: "Maria Perez", URL: "https://example.com/maria"},
-		SourceURL: "https://example.com/maria/" + id,
+		Authors:          []catalog.Author{{Name: "Maria Perez", URL: "https://example.com/maria"}},
+		SecurityContacts: []catalog.SecurityContact{{URL: "https://example.com/maria/security"}},
+		SourceURL:        "https://example.com/maria/" + id,
 	}
 	for _, version := range versions {
 		plugin.Versions = append(plugin.Versions, catalog.PluginVersion{Version: version})
@@ -51,9 +53,15 @@ func TestAPluginThatFollowsTheRulesIsAccepted(t *testing.T) {
 		"a listed name with a digit":      func(plugin *catalog.Plugin) { plugin.Name = "Events 2" },
 		"a name of the most characters":   func(plugin *catalog.Plugin) { plugin.Name = strings.Repeat("P", 30) },
 		"a long description with accents": func(plugin *catalog.Plugin) { plugin.Description = strings.Repeat("é", 60) },
-		"an author with accents":          func(plugin *catalog.Plugin) { plugin.Author.Name = "María Pérez" },
-		"an author without an address":    func(plugin *catalog.Plugin) { plugin.Author.URL = "" },
-		"another license":                 func(plugin *catalog.Plugin) { plugin.License = "Apache-2.0" },
+		"an author with accents":          func(plugin *catalog.Plugin) { plugin.Authors[0].Name = "María Pérez" },
+		"an author without an address":    func(plugin *catalog.Plugin) { plugin.Authors[0].URL = "" },
+		"two authors": func(plugin *catalog.Plugin) {
+			plugin.Authors = append(plugin.Authors, catalog.Author{Name: "Ana Lopez"})
+		},
+		"two security contacts": func(plugin *catalog.Plugin) {
+			plugin.SecurityContacts = append(plugin.SecurityContacts, catalog.SecurityContact{URL: "https://example.com/help"})
+		},
+		"another license": func(plugin *catalog.Plugin) { plugin.License = "Apache-2.0" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -140,7 +148,95 @@ func TestAWrongDescriptionIsRejected(t *testing.T) {
 	}
 }
 
-func TestAWrongAuthorLicenseOrSourceIsRejected(t *testing.T) {
+func TestADIDOfAnyMethodIsAccepted(t *testing.T) {
+	t.Parallel()
+
+	for _, did := range []string{
+		"did:example:photos", "did:web:example.com%3A8443:maria:photos", "did:a1:Z_6-k.9", "did:example:caf%c3%A9",
+		"did:9::p", "did:example:" + strings.Repeat("p", 28),
+	} {
+		plugin := newPlugin("photos", "Photos", "0.0.1")
+		plugin.DID = did
+
+		if err := newRules().CheckPlugin(plugin, newList().Plugins); err != nil {
+			t.Errorf("CheckPlugin() = %v for the did %s, want nil", err, did)
+		}
+	}
+}
+
+func TestAWrongDIDIsRejected(t *testing.T) {
+	t.Parallel()
+
+	for _, did := range []string{
+		"photos", "did", "did:", "did:example", "did:example:", "did::photos", "did:example:photos:", "did:exam-ple:photos",
+		"did:Example:photos", "DID:example:photos", "my did:example:photos", "did:example:my photos", "did:example:photos\n",
+		"did:example:photos%", "did:example:photos%2", "did:example:photos%2g", "did:example:photos/1",
+		"did:example:photos#key", "did:example:photos?service=files", "https://example.com/photos",
+	} {
+		t.Run(did, func(t *testing.T) {
+			t.Parallel()
+
+			plugin := newPlugin("photos", "Photos", "0.0.1")
+			plugin.DID = did
+
+			checkRejected(t, plugin, "the did "+strconv.Quote(did)+" is no decentralized identifier such as did:web:example.com")
+		})
+	}
+}
+
+func TestALetterOfAnotherAlphabetShowsInTheErrorOfADID(t *testing.T) {
+	t.Parallel()
+
+	plugin := newPlugin("photos", "Photos", "0.0.1")
+	plugin.DID = "did:example:ph\u043etos"
+
+	checkRejected(t, plugin, `the did "did:example:ph\u043etos" is no decentralized identifier`)
+}
+
+func TestADIDTooLongIsRejected(t *testing.T) {
+	t.Parallel()
+
+	plugin := newPlugin("photos", "Photos", "0.0.1")
+	plugin.DID = "did:example:" + strings.Repeat("p", 29)
+
+	checkRejected(t, plugin, "the did has 41 characters, and can have at most 40")
+}
+
+func TestTheDIDOfAnotherPluginIsRejected(t *testing.T) {
+	t.Parallel()
+
+	for did, id := range map[string]string{
+		"did:example:events": "events", "did:example:EVENTS": "events", "did:example:gallery": "gallery",
+	} {
+		plugin := newPlugin("photos", "Photos", "0.0.1")
+		plugin.DID = did
+
+		checkRejected(t, plugin, `the did "`+did+`" is the one of the plugin "`+id+`"`)
+	}
+}
+
+func TestAListedPluginGetsADIDOnce(t *testing.T) {
+	t.Parallel()
+
+	listedPlugin := newPlugin("photos", "Photos", "0.0.1")
+	plugin := listedPlugin
+	plugin.DID = "did:example:photos"
+
+	if err := newRules().CheckPlugin(plugin, []catalog.Plugin{listedPlugin}); err != nil {
+		t.Errorf("CheckPlugin() = %v for the first did of a listed plugin, want nil", err)
+	}
+
+	listedPlugin.DID = "did:example:photos"
+	for _, did := range []string{"", "did:example:pictures"} {
+		plugin.DID = did
+
+		err := newRules().CheckPlugin(plugin, []catalog.Plugin{listedPlugin})
+
+		checkErrorNames(t, err, `the did is "`+did+`", and has to stay "did:example:photos"`)
+	}
+}
+
+func TestAWrongAuthorContactLicenseOrSourceIsRejected(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -148,9 +244,19 @@ func TestAWrongAuthorLicenseOrSourceIsRejected(t *testing.T) {
 		change func(plugin *catalog.Plugin)
 		want   string
 	}{
-		{"no author", func(plugin *catalog.Plugin) { plugin.Author.Name = "" }, `the author.name ""`},
-		{"a long author", func(plugin *catalog.Plugin) { plugin.Author.Name = strings.Repeat("M", 31) }, "at most 30"},
-		{"an author without https", func(plugin *catalog.Plugin) { plugin.Author.URL = "http://example.com" }, "author.url"},
+		{"no author", func(plugin *catalog.Plugin) { plugin.Authors = nil }, "there is no author"},
+		{"an author without a name", func(plugin *catalog.Plugin) { plugin.Authors[0].Name = "" },
+			`the author 1: the name ""`},
+		{"a long author", func(plugin *catalog.Plugin) { plugin.Authors[0].Name = strings.Repeat("M", 31) }, "at most 30"},
+		{"an author without https", func(plugin *catalog.Plugin) { plugin.Authors[0].URL = "http://example.com" },
+			"the author 1: the url has to be an https address"},
+		{"no security contact", func(plugin *catalog.Plugin) { plugin.SecurityContacts = nil },
+			"there is no security contact"},
+		{"a security contact without an address", func(plugin *catalog.Plugin) { plugin.SecurityContacts[0].URL = "" },
+			"the security contact 1: the url has to be an https address"},
+		{"a mail address as the security contact", func(plugin *catalog.Plugin) {
+			plugin.SecurityContacts[0].URL = "mailto:security@example.com"
+		}, "the security contact 1: the url has to be an https address"},
 		{"no license", func(plugin *catalog.Plugin) { plugin.License = "" }, `the license ""`},
 		{"another license", func(plugin *catalog.Plugin) { plugin.License = "GPL-2.0-only" }, "of: Apache-2.0, MIT"},
 		{"a license in lower case", func(plugin *catalog.Plugin) { plugin.License = "mit" }, `the license "mit"`},
@@ -169,6 +275,18 @@ func TestAWrongAuthorLicenseOrSourceIsRejected(t *testing.T) {
 			checkRejected(t, plugin, tc.want)
 		})
 	}
+}
+
+func TestTheErrorCountsTheAuthorsAndTheSecurityContacts(t *testing.T) {
+	t.Parallel()
+
+	plugin := newPlugin("photos", "Photos", "0.0.1")
+	plugin.Authors = append(plugin.Authors, catalog.Author{Name: "!", URL: "example.com"})
+	plugin.SecurityContacts = append(plugin.SecurityContacts, catalog.SecurityContact{URL: "example.com"})
+
+	checkRejected(t, plugin, "cannot be listed:\nthe author 2: the name \"!\" has no letter and no digit\n"+
+		"the author 2: the url has to be an https address without a user name and a password\n"+
+		"the security contact 2: the url has to be an https address without a user name and a password")
 }
 
 func TestVersionsInOrderAreAccepted(t *testing.T) {
@@ -211,8 +329,8 @@ func TestWrongVersionsAreRejected(t *testing.T) {
 func TestEveryBrokenRuleIsNamedAtOnce(t *testing.T) {
 	t.Parallel()
 
-	checkRejected(t, catalog.Plugin{ID: "Photos_1"},
-		`"Photos_1"`, "the name", "the description", "author.name", "the license", "source_url", "no version")
+	checkRejected(t, catalog.Plugin{ID: "Photos_1", DID: "photos"}, `"Photos_1"`, `the did "photos"`, "the name",
+		"the description", "no author", "no security contact", "the license", "source_url", "no version")
 }
 
 func TestNoNewPluginPassesEmptyRules(t *testing.T) {
@@ -220,17 +338,20 @@ func TestNoNewPluginPassesEmptyRules(t *testing.T) {
 
 	err := catalog.Rules{}.CheckPlugin(newPlugin("photos", "Photos", "0.0.1"), nil)
 
-	checkErrorNames(t, err, "the id", "the name", "the description", "author.name", "the license")
+	checkErrorNames(t, err, "the id", "the name", "the description", "the author 1: the name", "the license")
 }
 
 func TestWhatTheListHasIsNotCheckedAgain(t *testing.T) {
 	t.Parallel()
 
-	listedPlugins := []catalog.Plugin{newPlugin("photos", "Photos", "0.0.1")}
 	stricterRules := catalog.Rules{ReservedIDs: []string{"photos"}, ReservedNames: []string{"Photos"}}
+	for _, listedPlugin := range []catalog.Plugin{newPlugin("photos", "Photos", "0.0.1"), {ID: "photos", DID: "photos"}} {
+		plugin := listedPlugin
+		plugin.Versions = []catalog.PluginVersion{{Version: "0.0.2"}, {Version: "0.0.1"}}
 
-	if err := stricterRules.CheckPlugin(newPlugin("photos", "Photos", "0.0.2", "0.0.1"), listedPlugins); err != nil {
-		t.Errorf("CheckPlugin() = %v for a new version under stricter rules, want nil", err)
+		if err := stricterRules.CheckPlugin(plugin, []catalog.Plugin{listedPlugin}); err != nil {
+			t.Errorf("CheckPlugin() = %v for a new version of %+v under stricter rules, want nil", err, listedPlugin)
+		}
 	}
 }
 
@@ -238,13 +359,21 @@ func TestWhatChangesInAListedPluginIsChecked(t *testing.T) {
 	t.Parallel()
 
 	for want, change := range map[string]func(plugin *catalog.Plugin){
-		"the name":        func(plugin *catalog.Plugin) { plugin.Name = "Events" },
-		"the description": func(plugin *catalog.Plugin) { plugin.Description = "" },
-		"author.name":     func(plugin *catalog.Plugin) { plugin.Author.Name = "" },
-		"author.url":      func(plugin *catalog.Plugin) { plugin.Author.URL = "example.com" },
-		"the license":     func(plugin *catalog.Plugin) { plugin.License = "" },
-		"source_url":      func(plugin *catalog.Plugin) { plugin.SourceURL = "" },
-		"no version":      func(plugin *catalog.Plugin) { plugin.Versions = nil },
+		"the did":                func(plugin *catalog.Plugin) { plugin.DID = "photos" },
+		"the name":               func(plugin *catalog.Plugin) { plugin.Name = "Events" },
+		"the description":        func(plugin *catalog.Plugin) { plugin.Description = "" },
+		"no author":              func(plugin *catalog.Plugin) { plugin.Authors = nil },
+		"the author 1: the name": func(plugin *catalog.Plugin) { plugin.Authors = []catalog.Author{{}} },
+		"the author 1: the url": func(plugin *catalog.Plugin) {
+			plugin.Authors = []catalog.Author{{Name: "Maria Perez", URL: "example.com"}}
+		},
+		"no security contact": func(plugin *catalog.Plugin) { plugin.SecurityContacts = nil },
+		"the security contact 1: the url": func(plugin *catalog.Plugin) {
+			plugin.SecurityContacts = []catalog.SecurityContact{{}}
+		},
+		"the license": func(plugin *catalog.Plugin) { plugin.License = "" },
+		"source_url":  func(plugin *catalog.Plugin) { plugin.SourceURL = "" },
+		"no version":  func(plugin *catalog.Plugin) { plugin.Versions = nil },
 	} {
 		t.Run(want, func(t *testing.T) {
 			t.Parallel()
@@ -261,19 +390,35 @@ func TestWhatChangesInAListedPluginIsChecked(t *testing.T) {
 func TestTheNameAndTheAddressOfAnAuthorAreCheckedApart(t *testing.T) {
 	t.Parallel()
 
+	listedAuthor := catalog.Author{Name: strings.Repeat("M", 31), URL: "http://example.com"}
 	listedPlugin := newPlugin("photos", "Photos", "0.0.1")
-	listedPlugin.Author = catalog.Author{Name: strings.Repeat("M", 31), URL: "http://example.com"}
-	for name, author := range map[string]catalog.Author{
-		"another address": {Name: listedPlugin.Author.Name, URL: "https://example.com/maria"},
-		"no address":      {Name: listedPlugin.Author.Name},
-		"another name":    {Name: "Maria Perez", URL: listedPlugin.Author.URL},
+	listedPlugin.Authors = []catalog.Author{listedAuthor}
+	for name, authors := range map[string][]catalog.Author{
+		"another address": {{Name: listedAuthor.Name, URL: "https://example.com/maria"}},
+		"no address":      {{Name: listedAuthor.Name}},
+		"another name":    {{Name: "Maria Perez", URL: listedAuthor.URL}},
+		"one more author": {{Name: "Ana Lopez"}, listedAuthor},
 	} {
 		plugin := listedPlugin
-		plugin.Author = author
+		plugin.Authors = authors
 
 		if err := newRules().CheckPlugin(plugin, []catalog.Plugin{listedPlugin}); err != nil {
 			t.Errorf("CheckPlugin() = %v for %s, want nil", err, name)
 		}
+	}
+}
+
+func TestAListedSecurityContactIsNotCheckedAgain(t *testing.T) {
+	t.Parallel()
+
+	listedContact := catalog.SecurityContact{URL: "http://example.com"}
+	listedPlugin := newPlugin("photos", "Photos", "0.0.1")
+	listedPlugin.SecurityContacts = []catalog.SecurityContact{listedContact}
+	plugin := listedPlugin
+	plugin.SecurityContacts = []catalog.SecurityContact{{URL: "https://example.com/maria/security"}, listedContact}
+
+	if err := newRules().CheckPlugin(plugin, []catalog.Plugin{listedPlugin}); err != nil {
+		t.Errorf("CheckPlugin() = %v for one more security contact, want nil", err)
 	}
 }
 

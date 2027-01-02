@@ -23,7 +23,7 @@ var storeVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-
 // platformPattern matches what a program runs on, such as linux/amd64.
 var platformPattern = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9]+$`)
 
-// Signer checks and signs the files of one repository, a list against the last one alone. An empty one signs nothing.
+// Signer checks a list against the last one alone, without the Rules, and signs it. An empty one signs nothing.
 type Signer struct {
 	// ListKeys are the public keys that the programs trust to sign a list.
 	ListKeys []ed25519.PublicKey
@@ -146,7 +146,7 @@ func checkStores(stores, lastStores []Store) error {
 		}
 		errs = append(errs, labelErrors(fmt.Sprintf("the store %q on %q", store.Version, store.Platform), onceErr,
 			checkVersionAndPlatform(store), checkSameProgram(store, lastStores),
-			field{"checksum", store.Checksum}.checkChecksum(), checkArchive(store.Archive)))
+			field{"checksum", store.Checksum}.checkChecksum(), checkArchive("archive", store.Archive)))
 	}
 	return errors.Join(errs...)
 }
@@ -178,7 +178,11 @@ func checkVersionAndPlatform(store Store) error {
 func checkPlugins(list List, lastPlugins []Plugin, now time.Time) error {
 	var errs []error
 	for i, plugin := range list.Plugins {
-		pluginErrs := []error{checkVersions(plugin)}
+		lastPlugin := pluginOf(lastPlugins, plugin.ID)
+		pluginErrs := []error{checkVersions(plugin), checkSourcesNotReused(plugin, lastPlugin)}
+		if plugin.DID != lastPlugin.DID {
+			pluginErrs = append(pluginErrs, checkDID(plugin, lastPlugin.DID, slices.Concat(lastPlugins, list.Plugins[:i])))
+		}
 		if !listedIDPattern.MatchString(plugin.ID) {
 			pluginErrs = append(pluginErrs, errors.New("its id can only have lower case letters, digits and hyphens, "+
 				"and has to start with a letter"))
@@ -186,11 +190,11 @@ func checkPlugins(list List, lastPlugins []Plugin, now time.Time) error {
 		if pluginOf(list.Plugins[:i], plugin.ID).ID != "" {
 			pluginErrs = append(pluginErrs, errors.New("it is there twice"))
 		}
-		lastPlugin := pluginOf(lastPlugins, plugin.ID)
 		for _, pluginVersion := range plugin.Versions {
 			lastVersion := versionOf(lastPlugin, pluginVersion.Version)
 			pluginErrs = append(pluginErrs, labelErrors(fmt.Sprintf("the version %q", pluginVersion.Version),
 				checkPublishedAt(pluginVersion.PublishedAt, lastVersion.PublishedAt, now),
+				checkSource(pluginVersion.Source, lastVersion.Source),
 				checkBuilds(pluginVersion.Builds, lastVersion.Builds, list.Stores)))
 		}
 		errs = append(errs, labelErrors(fmt.Sprintf("the plugin %q", plugin.ID), pluginErrs...))
@@ -223,11 +227,43 @@ func checkPublishedAt(publishedAt, lastPublishedAt, now time.Time) error {
 	return nil
 }
 
+// checkSource returns what is wrong with source, which was lastSource in the last list, and accepts an empty first one.
+func checkSource(source, lastSource Archive) error {
+	var errs []error
+	if lastSource.Checksum != "" && source.Checksum != lastSource.Checksum {
+		errs = append(errs, fmt.Errorf("the source.checksum is %.12q, and has to stay %.12q as in the last list",
+			source.Checksum, lastSource.Checksum))
+	}
+	if source != (Archive{}) {
+		errs = append(errs, checkArchive("source", source))
+	}
+	return errors.Join(errs...)
+}
+
+// checkSourcesNotReused returns an error for each version of plugin with the source of another one, a last one too.
+func checkSourcesNotReused(plugin, lastPlugin Plugin) error {
+	versionsByChecksum := map[string]string{}
+	for _, lastVersion := range lastPlugin.Versions {
+		versionsByChecksum[lastVersion.Source.Checksum] = lastVersion.Version
+	}
+	var errs []error
+	for _, pluginVersion := range plugin.Versions {
+		checksum := pluginVersion.Source.Checksum
+		firstVersion := cmp.Or(versionsByChecksum[checksum], pluginVersion.Version)
+		if checksum != "" && firstVersion != pluginVersion.Version {
+			errs = append(errs, fmt.Errorf("the version %q has the source of the version %q",
+				pluginVersion.Version, firstVersion))
+		}
+		versionsByChecksum[checksum] = firstVersion
+	}
+	return errors.Join(errs...)
+}
+
 // checkBuilds returns what is wrong with each of builds, which are for stores and were lastBuilds in the last list.
 func checkBuilds(builds, lastBuilds []Build, stores []Store) error {
 	var errs []error
 	for i, build := range builds {
-		buildErrs := []error{field{"checksum", build.Checksum}.checkChecksum(), checkArchive(build.Archive)}
+		buildErrs := []error{field{"checksum", build.Checksum}.checkChecksum(), checkArchive("archive", build.Archive)}
 		isForSameStore := func(other Build) bool { return other.StoreChecksum == build.StoreChecksum }
 		if !slices.ContainsFunc(stores, func(store Store) bool { return store.Checksum == build.StoreChecksum }) {
 			buildErrs = append(buildErrs, errors.New("the list has no such store"))
@@ -284,16 +320,16 @@ func checkChecksumsNotReused(plugins, lastPlugins []Plugin) error {
 	return errors.Join(errs...)
 }
 
-// checkArchive returns what keeps a program from downloading archive and checking it.
-func checkArchive(archive Archive) error {
+// checkArchive returns what keeps a program from downloading and checking archive, the field of the list called name.
+func checkArchive(name string, archive Archive) error {
 	errs := []error{
-		field{"archive.url", archive.URL}.checkURL(), field{"archive.checksum", archive.Checksum}.checkChecksum(),
+		field{name + ".url", archive.URL}.checkURL(), field{name + ".checksum", archive.Checksum}.checkChecksum(),
 	}
 	if archive.Size <= 0 {
-		errs = append(errs, errors.New("the archive.size has to be above zero"))
+		errs = append(errs, fmt.Errorf("the %s.size has to be above zero", name))
 	}
 	if archive.UnpackedSize <= 0 {
-		errs = append(errs, errors.New("the archive.unpacked_size has to be above zero"))
+		errs = append(errs, fmt.Errorf("the %s.unpacked_size has to be above zero", name))
 	}
 	return errors.Join(errs...)
 }

@@ -17,25 +17,27 @@ import (
 type rulesWorld struct {
 	rules         catalog.Rules
 	listedPlugins []catalog.Plugin
-	// license and sourceURL are those of the plugin an author offers.
-	license, sourceURL string
-	err                error
+	// template has the fields of every new plugin but its id, its name and its versions.
+	template catalog.Plugin
+	err      error
 }
 
 // newRulesWorld returns the world of one scenario.
 func newRulesWorld() *rulesWorld {
 	return &rulesWorld{
-		rules:   catalog.Rules{MaxIDLength: 38, MaxNameLength: 50, MaxDescriptionLength: 140},
-		license: "MIT", sourceURL: "https://example.com/source",
+		rules: catalog.Rules{MaxIDLength: 38, MaxDIDLength: 32, MaxNameLength: 50, MaxDescriptionLength: 140},
+		template: catalog.Plugin{
+			Description: "Does one thing.", License: "MIT", SourceURL: "https://example.com/source",
+			Authors:          []catalog.Author{{Name: "Maria Perez"}},
+			SecurityContacts: []catalog.SecurityContact{{URL: "https://example.com/security"}},
+		},
 	}
 }
 
 // newPlugin returns the plugin id called name with versions, the newest first.
 func (w *rulesWorld) newPlugin(id, name string, versions ...string) catalog.Plugin {
-	plugin := catalog.Plugin{
-		ID: id, Name: name, Description: "Does one thing.", License: w.license, SourceURL: w.sourceURL,
-		Author: catalog.Author{Name: "Maria Perez"},
-	}
+	plugin := w.template
+	plugin.ID, plugin.Name = id, name
 	for _, version := range versions {
 		plugin.Versions = append(plugin.Versions, catalog.PluginVersion{Version: version})
 	}
@@ -98,9 +100,15 @@ func bindRulesSteps(sc *godog.ScenarioContext, w *rulesWorld) {
 			w.rules.AllowedLicenses, w.rules.MaxNameLength = []string{license}, maxLength
 		})
 	sc.Step(`^"events" has the license "([^"]*)"$`, func(license string) { w.listedPlugins[0].License = license })
+	sc.Step(`^"events" has the DID "([^"]*)"$`, func(did string) { w.listedPlugins[0].DID = did })
 	sc.Step(`^"events" was closed because "([^"]*)"$`, func(reason string) { w.listedPlugins[0].ClosedReason = reason })
 	sc.Step(`^an author's plugin has the license "([^"]*)" and the source address "([^"]*)"$`,
-		func(license, address string) { w.license, w.sourceURL = license, address })
+		func(license, address string) { w.template.License, w.template.SourceURL = license, address })
+	sc.Step(`^an author's plugin has the authors "([^"]*)" and "([^"]*)"$`, func(name, otherName string) {
+		w.template.Authors = []catalog.Author{{Name: name}, {Name: otherName}}
+	})
+	sc.Step(`^an author's plugin has no security contact$`, func() { w.template.SecurityContacts = nil })
+	sc.Step(`^an author's plugin has the DID "([^"]*)"$`, func(did string) { w.template.DID = did })
 	sc.Step(`^an author offers the plugin "([^"]*)" called "([^"]*)"$`, w.offerPlugin)
 	sc.Step(`^an author offers the plugin "([^"]*)" with the versions "([^"]*)"$`, w.offerVersions)
 	sc.Step(`^the author of "([^"]*)" offers the version (\S+)$`, func(id, version string) error {
@@ -109,7 +117,12 @@ func bindRulesSteps(sc *godog.ScenarioContext, w *rulesWorld) {
 		})
 	})
 	sc.Step(`^the author of "([^"]*)" changes their address to "([^"]*)"$`, func(id, address string) error {
-		return w.offerChange(id, func(plugin *catalog.Plugin) { plugin.Author.URL = address })
+		return w.offerChange(id, func(plugin *catalog.Plugin) {
+			plugin.Authors = []catalog.Author{{Name: plugin.Authors[0].Name, URL: address}}
+		})
+	})
+	sc.Step(`^the author of "([^"]*)" changes its DID to "([^"]*)"$`, func(id, did string) error {
+		return w.offerChange(id, func(plugin *catalog.Plugin) { plugin.DID = did })
 	})
 	sc.Step(`^it is accepted$`, func() error { return w.err })
 	sc.Step(`^it is not accepted, because of (.*)$`, func(quotedTexts string) error {

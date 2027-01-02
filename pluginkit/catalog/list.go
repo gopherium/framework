@@ -43,11 +43,14 @@ type Store struct {
 
 // Plugin is one plugin of a repository.
 type Plugin struct {
-	ID   string `json:"id"`
+	ID string `json:"id"`
+	// DID is the decentralized identifier of the plugin, such as did:web:example.com, or empty. Once set it never changes.
+	DID  string `json:"did"`
 	Name string `json:"name"`
 	// Description says in one plain text what the plugin does.
-	Description string `json:"description"`
-	Author      Author `json:"author"`
+	Description      string            `json:"description"`
+	Authors          []Author          `json:"authors"`
+	SecurityContacts []SecurityContact `json:"security"`
 	// License is the SPDX identifier of the license of the plugin, such as Apache-2.0.
 	License string `json:"license"`
 	// SourceURL is where the source of the plugin is.
@@ -58,10 +61,16 @@ type Plugin struct {
 	Versions []PluginVersion `json:"versions"`
 }
 
-// Author is who makes a plugin, with the address of their website or none.
+// Author is one of the people or teams who make a plugin, with the address of their website or none.
 type Author struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
+}
+
+// SecurityContact is where people report a security problem of a plugin.
+type SecurityContact struct {
+	// URL is the address of a page that says how to report one.
+	URL string `json:"url"`
 }
 
 // PluginVersion is one version of a plugin, with a build for every store it fits.
@@ -69,7 +78,9 @@ type PluginVersion struct {
 	Version string `json:"version"`
 	// PublishedAt is when the version was first on the list of its repository.
 	PublishedAt time.Time `json:"published_at"`
-	Builds      []Build   `json:"builds"`
+	// Source is the packed source of the version, or empty for none.
+	Source Archive `json:"source,omitzero"`
+	Builds []Build `json:"builds"`
 }
 
 // Build is where to download one version of a plugin compiled against one store.

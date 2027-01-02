@@ -16,6 +16,12 @@ Feature: Reading the signed list of a repository
     When a program that last read the list 20 reads the newest list
     Then it has the list 20 with the plugin "events"
 
+  Scenario: An older program reads a list with a newer field
+    Given a repository whose newest list is 20 and names the plugin "events"
+    And the plugin has a field the program does not know
+    When a program that last read the list 10 reads the newest list
+    Then it has the list 20 with the plugin "events"
+
   Scenario: The program tells the repository nothing about itself
     Given a repository whose newest list is 20 and names the plugin "events"
     When a program that last read the list 10 reads the newest list

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/cucumber/godog"
 
@@ -18,13 +19,14 @@ type searchWorld struct {
 	plugins []catalog.Plugin
 }
 
-// addPlugins lists a plugin for each row of table: id, name, author, description.
+// addPlugins lists a plugin for each row of table: id, name, authors, which a comma separates, and description.
 func (w *searchWorld) addPlugins(table *godog.Table) {
 	for _, row := range table.Rows[1:] {
-		w.list.Plugins = append(w.list.Plugins, catalog.Plugin{
-			ID: row.Cells[0].Value, Name: row.Cells[1].Value, Description: row.Cells[3].Value,
-			Author: catalog.Author{Name: row.Cells[2].Value},
-		})
+		plugin := catalog.Plugin{ID: row.Cells[0].Value, Name: row.Cells[1].Value, Description: row.Cells[3].Value}
+		for authorName := range strings.SplitSeq(row.Cells[2].Value, ", ") {
+			plugin.Authors = append(plugin.Authors, catalog.Author{Name: authorName})
+		}
+		w.list.Plugins = append(w.list.Plugins, plugin)
 	}
 }
 

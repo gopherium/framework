@@ -18,14 +18,19 @@ var newIDPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 // versionPattern matches three numbers that dots join, none with a zero in front.
 var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
-// Rules is what a repository asks of a plugin before it lists it. Empty Rules let no new plugin pass.
+// didPattern matches a decentralized identifier as the W3C defines it, such as did:web:example.com.
+var didPattern = regexp.MustCompile(`^did:[a-z0-9]+:(:*([A-Za-z0-9._-]|%[0-9A-Fa-f]{2}))+$`)
+
+// Rules is what a repository asks of a plugin, apart from its sources and builds. Empty Rules let no new plugin pass.
 type Rules struct {
 	// ReservedIDs and ReservedNames are what no new plugin can be called, such as the plugins a program has built in.
 	ReservedIDs, ReservedNames []string
 	// AllowedLicenses are the SPDX identifiers of the licenses a plugin can have.
 	AllowedLicenses []string
-	// MaxIDLength, MaxNameLength and MaxDescriptionLength count characters. MaxNameLength is for the author's name too.
-	MaxIDLength, MaxNameLength, MaxDescriptionLength int
+	// MaxIDLength, MaxDIDLength and MaxDescriptionLength are the most characters these texts can have.
+	MaxIDLength, MaxDIDLength, MaxDescriptionLength int
+	// MaxNameLength is the most characters the name of a plugin or of an author can have.
+	MaxNameLength int
 }
 
 // CheckPlugin returns every rule plugin breaks, and accepts each field that is the same in listedPlugins.
@@ -38,12 +43,14 @@ func (r Rules) CheckPlugin(plugin Plugin, listedPlugins []Plugin) error {
 		err       error
 	}{
 		{isNew, r.checkID(plugin.ID, listedPlugins)},
+		{plugin.DID != listedPlugin.DID, field{"did", plugin.DID}.checkLength(r.MaxDIDLength)},
+		{plugin.DID != listedPlugin.DID, checkDID(plugin, listedPlugin.DID, listedPlugins)},
 		{plugin.Name != listedPlugin.Name, r.checkName(plugin, listedPlugins)},
 		{plugin.Description != listedPlugin.Description,
 			field{"description", plugin.Description}.checkText(r.MaxDescriptionLength)},
-		{plugin.Author.Name != listedPlugin.Author.Name,
-			field{"author.name", plugin.Author.Name}.checkText(r.MaxNameLength)},
-		{plugin.Author.URL != listedPlugin.Author.URL, field{"author.url", plugin.Author.URL}.checkOptionalURL()},
+		{!slices.Equal(plugin.Authors, listedPlugin.Authors), r.checkAuthors(plugin.Authors, listedPlugin.Authors)},
+		{!slices.Equal(plugin.SecurityContacts, listedPlugin.SecurityContacts),
+			checkSecurityContacts(plugin.SecurityContacts, listedPlugin.SecurityContacts)},
 		{plugin.License != listedPlugin.License, r.checkLicense(plugin.License)},
 		{plugin.SourceURL != listedPlugin.SourceURL, field{"source_url", plugin.SourceURL}.checkURL()},
 	} {
@@ -88,6 +95,39 @@ func (r Rules) checkName(plugin Plugin, listedPlugins []Plugin) error {
 	return errors.Join(append(errs, nameField.checkNotTaken(takenNames))...)
 }
 
+// checkAuthors returns what is wrong with authors, and accepts each name and each address that listedAuthors have.
+func (r Rules) checkAuthors(authors, listedAuthors []Author) error {
+	if len(authors) == 0 {
+		return errors.New("there is no author")
+	}
+	var errs []error
+	for i, author := range authors {
+		var nameErr, urlErr error
+		if !slices.ContainsFunc(listedAuthors, func(other Author) bool { return other.Name == author.Name }) {
+			nameErr = field{"name", author.Name}.checkText(r.MaxNameLength)
+		}
+		if !slices.ContainsFunc(listedAuthors, func(other Author) bool { return other.URL == author.URL }) {
+			urlErr = field{"url", author.URL}.checkOptionalURL()
+		}
+		errs = append(errs, labelErrors(fmt.Sprintf("the author %d", i+1), nameErr, urlErr))
+	}
+	return errors.Join(errs...)
+}
+
+// checkSecurityContacts returns what is wrong with contacts, and accepts each one that listedContacts have.
+func checkSecurityContacts(contacts, listedContacts []SecurityContact) error {
+	if len(contacts) == 0 {
+		return errors.New("there is no security contact, a page that says how to report a security problem")
+	}
+	var errs []error
+	for i, contact := range contacts {
+		if !slices.Contains(listedContacts, contact) {
+			errs = append(errs, labelErrors(fmt.Sprintf("the security contact %d", i+1), field{"url", contact.URL}.checkURL()))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // checkLicense returns an error when license is not exactly one of the allowed ones.
 func (r Rules) checkLicense(license string) error {
 	if slices.Contains(r.AllowedLicenses, license) {
@@ -109,6 +149,27 @@ func checkNotClosed(plugin Plugin) error {
 		return nil
 	}
 	return fmt.Errorf("the id %q stays taken, because the plugin was closed: %s", plugin.ID, plugin.ClosedReason)
+}
+
+// checkDID returns what is wrong with the DID of plugin, which was listedDID before, beside the other ones of plugins.
+func checkDID(plugin Plugin, listedDID string, plugins []Plugin) error {
+	var errs []error
+	if listedDID != "" && plugin.DID != listedDID {
+		errs = append(errs, fmt.Errorf("the did is %+q, and has to stay %q", plugin.DID, listedDID))
+	}
+	if plugin.DID == "" {
+		return errors.Join(errs...)
+	}
+	if !didPattern.MatchString(plugin.DID) {
+		errs = append(errs, fmt.Errorf("the did %+q is no decentralized identifier such as did:web:example.com", plugin.DID))
+	}
+	index := slices.IndexFunc(plugins, func(other Plugin) bool {
+		return strings.EqualFold(other.DID, plugin.DID) && other.ID != plugin.ID
+	})
+	if index >= 0 {
+		errs = append(errs, fmt.Errorf("the did %+q is the one of the plugin %q", plugin.DID, plugins[index].ID))
+	}
+	return errors.Join(errs...)
 }
 
 // checkVersions returns what is wrong with the versions of plugin, and accepts a closed plugin that has none.

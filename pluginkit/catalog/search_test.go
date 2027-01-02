@@ -12,16 +12,25 @@ import (
 	"github.com/gopherium/framework/pluginkit/catalog"
 )
 
+// newAuthors returns one author for each of names.
+func newAuthors(names ...string) []catalog.Author {
+	var authors []catalog.Author
+	for _, name := range names {
+		authors = append(authors, catalog.Author{Name: name})
+	}
+	return authors
+}
+
 // newSearchList returns a list with open plugins that share words, and a closed one.
 func newSearchList() catalog.List {
 	return catalog.List{Plugins: []catalog.Plugin{
-		{ID: "mail-log", Name: "E-Mail Log", Description: "Keeps mail 90 days.", Author: catalog.Author{Name: "Example Lab"}},
+		{ID: "mail-log", Name: "E-Mail Log", Description: "Keeps mail 90 days.", Authors: newAuthors("Example Lab")},
 		{ID: "viewer", Name: "Mail Log Viewer", Description: "Shows what was sent."},
-		{ID: "shop", Name: "WooCommerce", Description: "Sells SEO tools.", Author: catalog.Author{Name: "Example Lab"}},
-		{ID: "bookings", Name: "Events Calendar", Description: "Shows a month.", Author: catalog.Author{Name: "Zoë Perez"}},
-		{ID: "events", Name: "Reservations", Description: "Counts guests.", Author: catalog.Author{Name: "Maria Perez"}},
-		{ID: "events-map", Name: "Town Map", Description: "Shows a map.", Author: catalog.Author{Name: "Maria Perez"}},
-		{ID: "guests", Name: "Guest List", Description: "Counts who comes.", Author: catalog.Author{Name: "Events Club"}},
+		{ID: "shop", Name: "WooCommerce", Description: "Sells SEO tools.", Authors: newAuthors("Example Lab")},
+		{ID: "bookings", Name: "Events Calendar", Description: "Shows a month.", Authors: newAuthors("Zoë Perez")},
+		{ID: "events", Name: "Reservations", Description: "Counts guests.", Authors: newAuthors("Maria Perez")},
+		{ID: "events-map", Name: "Town Map", Description: "Shows a map.", Authors: newAuthors("Maria Perez", "Ana Lopez")},
+		{ID: "guests", Name: "Guest List", Description: "Counts who comes.", Authors: newAuthors("Events Club")},
 		{ID: "alarms", Name: "alarms", Description: "Tells who comes to events."},
 		{ID: "old-events", Name: "Old Events", ClosedReason: "it lets strangers read drafts"},
 	}}
@@ -55,6 +64,9 @@ func TestASearchFindsTheNearestPluginFirst(t *testing.T) {
 		{"a letter with an accent", catalog.Query{Search: "ZOË"}, []string{"bookings"}},
 		{"a closed plugin", catalog.Query{Search: "old"}, []string{}},
 		{"an author", catalog.Query{Author: "maria"}, []string{"events", "events-map"}},
+		{"the second author", catalog.Query{Author: "lopez ana"}, []string{"events-map"}},
+		{"words of two authors as one author", catalog.Query{Author: "maria lopez"}, []string{}},
+		{"words of two authors", catalog.Query{Search: "maria lopez"}, []string{"events-map"}},
 		{"an author by a word of an id", catalog.Query{Author: "bookings"}, []string{}},
 		{"an author and a word", catalog.Query{Search: "events", Author: "perez"},
 			[]string{"events", "bookings", "events-map"}},
@@ -137,7 +149,7 @@ func TestAWordThatIsRepeatedIsLookedForOnce(t *testing.T) {
 
 	plugin := catalog.Plugin{
 		ID: "events", Name: "Events", Description: strings.Repeat("word ", 28) + "last",
-		Author: catalog.Author{Name: strings.Repeat("name ", 10) + "last"},
+		Authors: newAuthors(strings.Repeat("name ", 10) + "last"),
 	}
 	list := catalog.List{Plugins: slices.Repeat([]catalog.Plugin{plugin}, 5000)}
 	repeatedWord := strings.Repeat("last ", 1_000_000)
