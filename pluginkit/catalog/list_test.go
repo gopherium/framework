@@ -42,9 +42,9 @@ func newList() catalog.List {
 				{Version: "0.3.0", Builds: []catalog.Build{newBuild("0.3.0", "store-22")}},
 			}},
 			{
-				ID: "events", Name: "Events", Description: "Takes reservations.", License: "Apache-2.0",
-				Author:    catalog.Author{Name: "Maria Perez", URL: "https://example.com/maria"},
-				SourceURL: "https://example.com/maria/events",
+				ID: "events", Name: "Events", Description: "Takes reservations.",
+				Authors: []catalog.Author{{Name: "Maria Perez", URL: "https://example.com/maria"}},
+				License: "Apache-2.0", SourceURL: "https://example.com/maria/events",
 				Versions: []catalog.PluginVersion{
 					{Version: "0.0.2", PublishedAt: january(2), Builds: []catalog.Build{newBuild("0.0.2", "store-22")}},
 					{Version: "0.0.1", PublishedAt: january(1),

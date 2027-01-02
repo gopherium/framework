@@ -34,6 +34,11 @@ Feature: Checking a plugin before a repository lists it
     When an author offers the plugin "bookings" called "\u0415vents"
     Then it is not accepted, because of "\u0415vents"
 
+  Scenario: A plugin can have several authors
+    Given an author's plugin has the authors "Maria Perez" and "Ana Lopez"
+    When an author offers the plugin "bookings" called "Bookings"
+    Then it is accepted
+
   Scenario: The id of a closed plugin stays taken
     Given "events" was closed because "it lets strangers read drafts"
     When an author offers the plugin "events" called "Events"

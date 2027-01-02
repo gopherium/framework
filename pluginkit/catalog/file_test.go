@@ -17,7 +17,7 @@ func TestAListFileIsReadWithEveryField(t *testing.T) {
 		"stores": [{"version": "0.22.0", "platform": "linux/amd64", "checksum": "c2", "archive": `+archiveText+`}],
 		"plugins": [{
 			"id": "events", "name": "Events", "description": "Takes reservations.",
-			"author": {"name": "Maria Perez", "url": "https://example.com/maria"},
+			"authors": [{"name": "Maria Perez", "url": "https://example.com/maria"}, {"name": "Ana Lopez"}],
 			"license": "Apache-2.0", "source_url": "https://example.com/maria/events",
 			"closed_reason": "it lets strangers read drafts",
 			"versions": [{"version": "0.0.1", "published_at": "2027-01-01T00:00:00Z",
@@ -31,9 +31,10 @@ func TestAListFileIsReadWithEveryField(t *testing.T) {
 		Serial: 20, Expires: january(31),
 		Stores: []catalog.Store{{Version: "0.22.0", Platform: "linux/amd64", Checksum: "c2", Archive: archive}},
 		Plugins: []catalog.Plugin{{
-			ID: "events", Name: "Events", Description: "Takes reservations.", License: "Apache-2.0",
-			Author:    catalog.Author{Name: "Maria Perez", URL: "https://example.com/maria"},
-			SourceURL: "https://example.com/maria/events", ClosedReason: "it lets strangers read drafts",
+			ID: "events", Name: "Events", Description: "Takes reservations.",
+			Authors: []catalog.Author{{Name: "Maria Perez", URL: "https://example.com/maria"}, {Name: "Ana Lopez"}},
+			License: "Apache-2.0", SourceURL: "https://example.com/maria/events",
+			ClosedReason: "it lets strangers read drafts",
 			Versions: []catalog.PluginVersion{{Version: "0.0.1", PublishedAt: january(1),
 				Builds: []catalog.Build{{StoreChecksum: "c2", Checksum: "c3", Archive: archive}}}},
 		}},

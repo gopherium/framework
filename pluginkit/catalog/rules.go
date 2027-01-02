@@ -24,7 +24,7 @@ type Rules struct {
 	ReservedIDs, ReservedNames []string
 	// AllowedLicenses are the SPDX identifiers of the licenses a plugin can have.
 	AllowedLicenses []string
-	// MaxIDLength, MaxNameLength and MaxDescriptionLength count characters. MaxNameLength is for the author's name too.
+	// MaxIDLength, MaxNameLength and MaxDescriptionLength count characters. MaxNameLength is for an author's name too.
 	MaxIDLength, MaxNameLength, MaxDescriptionLength int
 }
 
@@ -41,9 +41,7 @@ func (r Rules) CheckPlugin(plugin Plugin, listedPlugins []Plugin) error {
 		{plugin.Name != listedPlugin.Name, r.checkName(plugin, listedPlugins)},
 		{plugin.Description != listedPlugin.Description,
 			field{"description", plugin.Description}.checkText(r.MaxDescriptionLength)},
-		{plugin.Author.Name != listedPlugin.Author.Name,
-			field{"author.name", plugin.Author.Name}.checkText(r.MaxNameLength)},
-		{plugin.Author.URL != listedPlugin.Author.URL, field{"author.url", plugin.Author.URL}.checkOptionalURL()},
+		{!slices.Equal(plugin.Authors, listedPlugin.Authors), r.checkAuthors(plugin.Authors, listedPlugin.Authors)},
 		{plugin.License != listedPlugin.License, r.checkLicense(plugin.License)},
 		{plugin.SourceURL != listedPlugin.SourceURL, field{"source_url", plugin.SourceURL}.checkURL()},
 	} {
@@ -86,6 +84,25 @@ func (r Rules) checkName(plugin Plugin, listedPlugins []Plugin) error {
 		}
 	}
 	return errors.Join(append(errs, nameField.checkNotTaken(takenNames))...)
+}
+
+// checkAuthors returns what is wrong with authors, and accepts each name and each address that listedAuthors have.
+func (r Rules) checkAuthors(authors, listedAuthors []Author) error {
+	if len(authors) == 0 {
+		return errors.New("there is no author")
+	}
+	var errs []error
+	for i, author := range authors {
+		var nameErr, urlErr error
+		if !slices.ContainsFunc(listedAuthors, func(other Author) bool { return other.Name == author.Name }) {
+			nameErr = field{"name", author.Name}.checkText(r.MaxNameLength)
+		}
+		if !slices.ContainsFunc(listedAuthors, func(other Author) bool { return other.URL == author.URL }) {
+			urlErr = field{"url", author.URL}.checkOptionalURL()
+		}
+		errs = append(errs, labelErrors(fmt.Sprintf("the author %d", i+1), nameErr, urlErr))
+	}
+	return errors.Join(errs...)
 }
 
 // checkLicense returns an error when license is not exactly one of the allowed ones.

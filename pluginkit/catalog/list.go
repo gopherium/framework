@@ -46,8 +46,8 @@ type Plugin struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	// Description says in one plain text what the plugin does.
-	Description string `json:"description"`
-	Author      Author `json:"author"`
+	Description string   `json:"description"`
+	Authors     []Author `json:"authors"`
 	// License is the SPDX identifier of the license of the plugin, such as Apache-2.0.
 	License string `json:"license"`
 	// SourceURL is where the source of the plugin is.
@@ -58,7 +58,7 @@ type Plugin struct {
 	Versions []PluginVersion `json:"versions"`
 }
 
-// Author is who makes a plugin, with the address of their website or none.
+// Author is one of the people or teams who make a plugin, with the address of their website or none.
 type Author struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`

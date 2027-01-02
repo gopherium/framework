@@ -12,9 +12,9 @@ import (
 
 // Query is what a person looks for in a list. A plugin has to match both fields, and every plugin matches an empty one.
 type Query struct {
-	// Search has words that each start a word of the name, the id, the author's name or the description.
+	// Search has words that each start a word of the name, the id, the names of the authors or the description.
 	Search string
-	// Author has words that each start a word of the author's name.
+	// Author has words that each start a word of the name of one author.
 	Author string
 }
 
@@ -31,9 +31,11 @@ func (l *List) Search(query Query) []Plugin {
 	words := wordsOf(query.Search)
 	phrase, searchWords := strings.Join(words, " "), uniqueWords(words)
 	authorWords := uniqueWords(wordsOf(query.Author))
+	isWantedAuthor := func(author Author) bool { return hasWords(wordStarts(author.Name), authorWords) }
 	var matches []match
 	for _, plugin := range l.Plugins {
-		if plugin.ClosedReason != "" || !hasWords(wordStarts(plugin.Author.Name), authorWords) {
+		hasWantedAuthor := len(authorWords) == 0 || slices.ContainsFunc(plugin.Authors, isWantedAuthor)
+		if plugin.ClosedReason != "" || !hasWantedAuthor {
 			continue
 		}
 		if rank := rankOf(plugin, phrase, searchWords); rank >= 0 {
@@ -59,8 +61,12 @@ func rankOf(plugin Plugin, phrase string, words []string) int {
 	if strings.HasPrefix(strings.Join(wordsOf(plugin.Name), " "), phrase) {
 		return 1
 	}
+	var authorNames []string
+	for _, author := range plugin.Authors {
+		authorNames = append(authorNames, author.Name)
+	}
 	starts := wordStarts(plugin.Name)
-	for i, text := range []string{plugin.ID, plugin.Author.Name, plugin.Description} {
+	for i, text := range []string{plugin.ID, strings.Join(authorNames, " "), plugin.Description} {
 		starts = append(starts, wordStarts(text)...)
 		if hasWords(starts, words) {
 			return i + 2
