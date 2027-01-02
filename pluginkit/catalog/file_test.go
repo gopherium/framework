@@ -3,10 +3,12 @@
 package catalog_test
 
 import (
+	"bytes"
 	"reflect"
 	"testing"
 
 	"github.com/gopherium/framework/pluginkit/catalog"
+	"github.com/gopherium/framework/pluginkit/catalog/catalogtest"
 )
 
 func TestAListFileIsReadWithEveryField(t *testing.T) {
@@ -21,7 +23,7 @@ func TestAListFileIsReadWithEveryField(t *testing.T) {
 			"security": [{"url": "https://example.com/maria/security"}],
 			"license": "Apache-2.0", "source_url": "https://example.com/maria/events",
 			"closed_reason": "it lets strangers read drafts",
-			"versions": [{"version": "0.0.1", "published_at": "2027-01-01T00:00:00Z",
+			"versions": [{"version": "0.0.1", "published_at": "2027-01-01T00:00:00Z", "source": `+archiveText+`,
 				"builds": [{"store_checksum": "c2", "checksum": "c3", "archive": `+archiveText+`}]}]
 		}]}`, listKey)
 
@@ -37,12 +39,22 @@ func TestAListFileIsReadWithEveryField(t *testing.T) {
 			SecurityContacts: []catalog.SecurityContact{{URL: "https://example.com/maria/security"}},
 			License:          "Apache-2.0", SourceURL: "https://example.com/maria/events",
 			ClosedReason: "it lets strangers read drafts",
-			Versions: []catalog.PluginVersion{{Version: "0.0.1", PublishedAt: january(1),
+			Versions: []catalog.PluginVersion{{Version: "0.0.1", PublishedAt: january(1), Source: archive,
 				Builds: []catalog.Build{{StoreChecksum: "c2", Checksum: "c3", Archive: archive}}}},
 		}},
 	}
 	if err != nil || !reflect.DeepEqual(list, want) {
 		t.Errorf("ReadList() = %+v, %v, want %+v", list, err, want)
+	}
+}
+
+func TestTheListFileHasNoSourceForAVersionWithoutOne(t *testing.T) {
+	t.Parallel()
+
+	list := catalog.List{Plugins: []catalog.Plugin{{ID: "events", Versions: []catalog.PluginVersion{{Version: "0.0.1"}}}}}
+
+	if file := catalogtest.SignList(t, list, listKey); bytes.Contains(file, []byte(`"source"`)) {
+		t.Errorf("the list file is %q, want no source in it", file)
 	}
 }
 

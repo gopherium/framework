@@ -1,8 +1,8 @@
 Feature: Checking a list before it is signed
   A signed list reaches every site within hours, and a mistake in it
   cannot be called back. So the next list is compared with the last one
-  before it is signed. No plugin can disappear, no build and no
-  decentralized identifier (DID) can change, and a plugin that was
+  before it is signed. No plugin can disappear, no build, no source and
+  no decentralized identifier (DID) can change, and a plugin that was
   closed cannot open again by accident. A plugin that does harm can
   always be closed.
 
@@ -34,6 +34,17 @@ Feature: Checking a list before it is signed
     Given the next list calls the version 0.0.1 of "events" 0.0.2
     When the next list is signed
     Then it is not signed, because of "events", "0.0.2" and "0.0.1"
+
+  Scenario: A source that changes stops the list
+    Given the next list has another checksum for the source of "events"
+    When the next list is signed
+    Then it is not signed, because of "events", "0.0.1" and "source"
+
+  Scenario: A version with the source of another one stops the list
+    Given the next list adds the version 0.0.2 of "events"
+    And the next list gives the version 0.0.2 of "events" the source of the version 0.0.1
+    When the next list is signed
+    Then it is not signed, because of "events", "0.0.2", "source" and "0.0.1"
 
   Scenario: A plugin gets its DID
     Given the next list gives "events" the DID "did:example:events"

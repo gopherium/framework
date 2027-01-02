@@ -34,9 +34,11 @@ func newStore(version, platform string) catalog.Store {
 	return catalog.Store{Version: version, Platform: platform, Checksum: checksumOf(name), Archive: newArchive("store")}
 }
 
-// newVersion returns version of the plugin id, first listed on publishedAt, with a build for each of stores.
+// newVersion returns version of the plugin id, listed since publishedAt, with a source and a build for each of stores.
 func newVersion(id, version string, publishedAt time.Time, stores ...catalog.Store) catalog.PluginVersion {
-	pluginVersion := catalog.PluginVersion{Version: version, PublishedAt: publishedAt}
+	pluginVersion := catalog.PluginVersion{
+		Version: version, PublishedAt: publishedAt, Source: newArchive("source of " + id + " " + version),
+	}
 	for _, store := range stores {
 		pluginVersion.Builds = append(pluginVersion.Builds, catalog.Build{
 			StoreChecksum: store.Checksum, Checksum: checksumOf(id + version + store.Checksum), Archive: newArchive(id),
@@ -158,6 +160,27 @@ func TestAFirstDIDCanBeSigned(t *testing.T) {
 			plugin := newPlugin("photos", "Photos")
 			plugin.DID = "did:example:photos"
 			plugin.Versions = []catalog.PluginVersion{newVersion("photos", "0.0.1", january(10), list.Stores...)}
+			list.Plugins = append(list.Plugins, plugin)
+		},
+	})
+}
+
+func TestAnEmptyMovedOrSharedSourceCanBeSigned(t *testing.T) {
+	t.Parallel()
+
+	checkChangesCanBeSigned(t, map[string]func(list *catalog.List){
+		"two new versions without a source": func(list *catalog.List) {
+			list.Plugins[0].Versions = append([]catalog.PluginVersion{
+				{Version: "0.0.4", PublishedAt: january(10)}, {Version: "0.0.3", PublishedAt: january(10)},
+			}, list.Plugins[0].Versions...)
+		},
+		"a source that moved": func(list *catalog.List) {
+			list.Plugins[0].Versions[0].Source.URL = "https://example.com/moved.tar.gz"
+		},
+		"one source for two plugins": func(list *catalog.List) {
+			plugin := newPlugin("photos", "Photos")
+			plugin.Versions = []catalog.PluginVersion{newVersion("photos", "0.0.1", january(10), list.Stores...)}
+			plugin.Versions[0].Source = list.Plugins[0].Versions[0].Source
 			list.Plugins = append(list.Plugins, plugin)
 		},
 	})
@@ -288,6 +311,45 @@ func TestAWrongDIDStopsTheList(t *testing.T) {
 			list.Plugins[1].DID, plugin.DID = "did:example:gallery", "did:example:gallery"
 			list.Plugins = append(list.Plugins, plugin)
 		}, []string{`plugin "photos": the did "did:example:gallery" is the one of the plugin "gallery"`}},
+	})
+}
+
+func TestAWrongSourceStopsTheList(t *testing.T) {
+	t.Parallel()
+
+	checksum := checksumOf("source of events 0.0.1")
+	checkMistakesStopTheList(t, []listMistake{
+		{"a source that changed", func(list *catalog.List) {
+			list.Plugins[0].Versions[1].Source = newArchive("other source")
+		}, []string{`plugin "events": the version "0.0.1": the source.checksum is "` + checksumOf("other source")[:12] +
+			`", and has to stay "` + checksum[:12] + `" as in the last list`}},
+		{"a source that is gone", func(list *catalog.List) { list.Plugins[0].Versions[1].Source = catalog.Archive{} },
+			[]string{`version "0.0.1": the source.checksum is "", and has to stay "` + checksum[:12] + `" as in the last list`}},
+		{"a source that moved to an address without https", func(list *catalog.List) {
+			list.Plugins[0].Versions[1].Source.URL = "http://example.com/events.zip"
+		}, []string{`version "0.0.1": the source.url has to be an https address`}},
+		{"a new version with only the address of its source", func(list *catalog.List) {
+			list.Plugins[0].Versions = append([]catalog.PluginVersion{{
+				Version: "0.0.3", PublishedAt: january(10), Source: catalog.Archive{URL: "https://example.com/events.zip"},
+			}}, list.Plugins[0].Versions...)
+		}, []string{`version "0.0.3": the source.checksum "" has to be 64`, "the source.size", "the source.unpacked_size"}},
+		{"a source of a closed plugin without an address", func(list *catalog.List) {
+			list.Plugins[1].Versions[0].Source.URL = ""
+		}, []string{`plugin "gallery": the version "0.3.0": the source.url has to be an https address`}},
+		{"a new version with the source of an older one", func(list *catalog.List) {
+			newestVersion := newVersion("events", "0.0.3", january(10), list.Stores...)
+			newestVersion.Source = list.Plugins[0].Versions[0].Source
+			list.Plugins[0].Versions = append([]catalog.PluginVersion{newestVersion}, list.Plugins[0].Versions...)
+		}, []string{"cannot be signed:\n" +
+			`the plugin "events": the version "0.0.3" has the source of the version "0.0.2"`}},
+		{"one source for two new versions", func(list *catalog.List) {
+			plugin := newPlugin("photos", "Photos")
+			plugin.Versions = []catalog.PluginVersion{
+				newVersion("photos", "0.0.2", january(10)), newVersion("photos", "0.0.1", january(10)),
+			}
+			plugin.Versions[0].Source = plugin.Versions[1].Source
+			list.Plugins = append(list.Plugins, plugin)
+		}, []string{`plugin "photos": the version "0.0.1" has the source of the version "0.0.2"`}},
 	})
 }
 
@@ -445,6 +507,19 @@ func TestAVersionWithoutADateInTheLastListGetsOne(t *testing.T) {
 
 	if err != nil {
 		t.Errorf("CheckList() = %v for a version that gets its first date, want nil", err)
+	}
+}
+
+func TestAVersionWithoutASourceInTheLastListGetsOne(t *testing.T) {
+	t.Parallel()
+
+	lastList := newLastList()
+	lastList.Plugins[0].Versions[0].Source = catalog.Archive{}
+
+	err := newSigner().CheckList(newNextList(), catalogtest.SignList(t, lastList, listKey), january(10))
+
+	if err != nil {
+		t.Errorf("CheckList() = %v for a version that gets its first source, want nil", err)
 	}
 }
 

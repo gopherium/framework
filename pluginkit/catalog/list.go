@@ -78,7 +78,9 @@ type PluginVersion struct {
 	Version string `json:"version"`
 	// PublishedAt is when the version was first on the list of its repository.
 	PublishedAt time.Time `json:"published_at"`
-	Builds      []Build   `json:"builds"`
+	// Source is the packed source of the version, or empty for none.
+	Source Archive `json:"source,omitzero"`
+	Builds []Build `json:"builds"`
 }
 
 // Build is where to download one version of a plugin compiled against one store.

@@ -55,10 +55,11 @@ func hexChecksum(text string) string {
 	return hex.EncodeToString(checksum[:])
 }
 
-// newSignableVersion returns version of the plugin id with a build for the store of storeChecksum.
+// newSignableVersion returns version of the plugin id with its source and a build for the store of storeChecksum.
 func newSignableVersion(id, version, storeChecksum string) catalog.PluginVersion {
 	return catalog.PluginVersion{
 		Version: version, PublishedAt: time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC),
+		Source: newSignableArchive("source-" + id + version),
 		Builds: []catalog.Build{{
 			StoreChecksum: storeChecksum, Checksum: hexChecksum(id + version), Archive: newSignableArchive(id + version),
 		}},
@@ -143,6 +144,16 @@ func (w *signWorld) changeBuild(id string) error {
 	return nil
 }
 
+// changeSource gives the first version of the plugin id another source checksum in the next list.
+func (w *signWorld) changeSource(id string) error {
+	plugin, err := w.nextPlugin(id)
+	if err != nil {
+		return err
+	}
+	plugin.Versions[0].Source.Checksum = hexChecksum("another source")
+	return nil
+}
+
 // setDID gives the plugin id the DID did in the next list.
 func (w *signWorld) setDID(id, did string) error {
 	plugin, err := w.nextPlugin(id)
@@ -168,19 +179,42 @@ func (w *signWorld) setLastDID(id, did string) error {
 	return nil
 }
 
-// renameVersion calls version of the plugin id newVersion in the next list, with the builds it has.
-func (w *signWorld) renameVersion(version, id, newVersion string) error {
+// nextVersion returns version of the plugin id in the next list, to change it.
+func (w *signWorld) nextVersion(version, id string) (*catalog.PluginVersion, error) {
 	plugin, err := w.nextPlugin(id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for i := range plugin.Versions {
 		if plugin.Versions[i].Version == version {
-			plugin.Versions[i].Version = newVersion
-			return nil
+			return &plugin.Versions[i], nil
 		}
 	}
-	return fmt.Errorf("the next list has no version %s of %q", version, id)
+	return nil, fmt.Errorf("the next list has no version %s of %q", version, id)
+}
+
+// renameVersion calls version of the plugin id newVersion in the next list, with the builds it has.
+func (w *signWorld) renameVersion(version, id, newVersion string) error {
+	pluginVersion, err := w.nextVersion(version, id)
+	if err != nil {
+		return err
+	}
+	pluginVersion.Version = newVersion
+	return nil
+}
+
+// reuseSource gives version of the plugin id the source of otherVersion in the next list.
+func (w *signWorld) reuseSource(version, id, otherVersion string) error {
+	pluginVersion, err := w.nextVersion(version, id)
+	if err != nil {
+		return err
+	}
+	otherPluginVersion, err := w.nextVersion(otherVersion, id)
+	if err != nil {
+		return err
+	}
+	pluginVersion.Source = otherPluginVersion.Source
+	return nil
 }
 
 // removePlugin takes the plugin id off the next list.
@@ -274,6 +308,8 @@ func bindSignSteps(sc *godog.ScenarioContext, w *signWorld) {
 	sc.Step(`^the next list opens "([^"]*)"$`, func(id string) error { return w.setClosedReason(id, "") })
 	sc.Step(`^the next list does not name "([^"]*)"$`, w.removePlugin)
 	sc.Step(`^the next list has another checksum for the build of "([^"]*)"$`, w.changeBuild)
+	sc.Step(`^the next list has another checksum for the source of "([^"]*)"$`, w.changeSource)
+	sc.Step(`^the next list gives the version (\S+) of "([^"]*)" the source of the version (\S+)$`, w.reuseSource)
 	sc.Step(`^the next list gives "([^"]*)" the DID "([^"]*)"$`, w.setDID)
 	sc.Step(`^the last list gives "([^"]*)" the DID "([^"]*)"$`, w.setLastDID)
 	sc.Step(`^the next list calls the version (\S+) of "([^"]*)" (\S+)$`, w.renameVersion)
