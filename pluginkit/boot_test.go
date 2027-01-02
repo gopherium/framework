@@ -42,6 +42,15 @@ func (s *countingStore) Activate(ctx context.Context, id string) error {
 	return s.inner.Activate(ctx, id)
 }
 
+// Deactivate notes the write and deactivates id, or answers the failure it was told.
+func (s *countingStore) Deactivate(ctx context.Context, id string) error {
+	s.writes = append(s.writes, "deactivate "+id)
+	if s.writeErr != nil {
+		return s.writeErr
+	}
+	return s.inner.Deactivate(ctx, id)
+}
+
 // Pause notes the write and pauses id at step with reason, or answers the failure it was told.
 func (s *countingStore) Pause(ctx context.Context, id string, step pluginkit.Step, reason string) error {
 	s.writes = append(s.writes, "pause "+id+" at "+string(step)+": "+reason)
@@ -87,14 +96,23 @@ func newBoot(t *testing.T, store pluginkit.PluginStore) *pluginkit.Boot {
 	return boot
 }
 
-// held returns every record store holds.
-func held(t *testing.T, store *countingStore) map[string]pluginkit.PluginRecord {
+// storedRecords returns the records of store by plugin id, stopping t when it cannot read them.
+func storedRecords(t *testing.T, store *countingStore) map[string]pluginkit.PluginRecord {
 	t.Helper()
 	records, err := store.inner.Records(t.Context())
 	if err != nil {
 		t.Fatalf("Records() error = %v, want nil", err)
 	}
 	return records
+}
+
+// entryIDs returns the id of each entry, in order.
+func entryIDs(entries []pluginkit.Registration[listedDeps, *listedPlugin]) []string {
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		ids = append(ids, entry.ID)
+	}
+	return ids
 }
 
 // registerAll registers entries on boot, stopping t when the boot fails.
@@ -148,6 +166,50 @@ func TestNewBootNamesAStoreThatCannotRead(t *testing.T) {
 	}
 }
 
+func TestEntriesToRegisterKeepsActivePausedAndNewPluginsInOrder(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		records map[string]pluginkit.PluginRecord
+		want    []string
+	}{
+		"no records": {nil, []string{"gallery", "events", "feed"}},
+		"an active, a paused and a new plugin": {
+			recordsOf(record("gallery", pluginkit.PluginActive), record("events", pluginkit.PluginPaused)),
+			[]string{"gallery", "events", "feed"},
+		},
+		"an inactive plugin": {
+			recordsOf(record("events", pluginkit.PluginInactive)), []string{"gallery", "feed"},
+		},
+		"a plugin not installed": {
+			recordsOf(record("gallery", pluginkit.PluginNotInstalled)), []string{"events", "feed"},
+		},
+		"a plugin in a state the package does not name": {
+			recordsOf(record("feed", "archived")), []string{"gallery", "events"},
+		},
+		"only inactive plugins": {
+			recordsOf(record("gallery", pluginkit.PluginInactive), record("events", pluginkit.PluginInactive),
+				record("feed", pluginkit.PluginInactive)),
+			[]string{},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var calls []string
+			entries := []pluginkit.Registration[listedDeps, *listedPlugin]{
+				entry("gallery", &calls, succeeds), entry("events", &calls, succeeds), entry("feed", &calls, succeeds),
+			}
+
+			got := pluginkit.EntriesToRegister(entries, tc.records)
+
+			wantEqual(t, "entries to register", entryIDs(got), tc.want)
+			wantEqual(t, "entries passed in", entryIDs(entries), []string{"gallery", "events", "feed"})
+		})
+	}
+}
+
 func TestRegisterRecordsAPluginItHasNeverSeenAsActive(t *testing.T) {
 	t.Parallel()
 
@@ -158,7 +220,7 @@ func TestRegisterRecordsAPluginItHasNeverSeenAsActive(t *testing.T) {
 
 	wantEqual(t, "registered", registeredIDs(outcome), []string{"events", "feed"})
 	wantEqual(t, "writes", store.writes, []string{"activate events", "activate feed"})
-	wantEqual(t, "records", held(t, store), map[string]pluginkit.PluginRecord{
+	wantEqual(t, "records", storedRecords(t, store), map[string]pluginkit.PluginRecord{
 		"events": record("events", pluginkit.PluginActive), "feed": record("feed", pluginkit.PluginActive),
 	})
 }
@@ -240,6 +302,24 @@ func TestRegisterNamesAStoreThatCannotWrite(t *testing.T) {
 	}
 }
 
+func TestRegisterRegistersNothingWhenANewPluginCannotBeRecorded(t *testing.T) {
+	t.Parallel()
+
+	var calls []string
+	store := storeOf(record("events", pluginkit.PluginActive))
+	boot := newBoot(t, store)
+	store.writeErr = errors.New("connection dropped")
+
+	outcome, err := pluginkit.Register(t.Context(), boot, []pluginkit.Registration[listedDeps, *listedPlugin]{
+		entry("events", &calls, succeeds), entry("feed", &calls, succeeds), entry("gallery", &calls, succeeds),
+	}, depsOf(&calls))
+
+	assertErrorText(t, err, "pluginkit: activate feed: connection dropped")
+	wantEqual(t, "outcome", outcome, pluginkit.RegisterOutcome[*listedPlugin]{})
+	wantEqual(t, "calls", calls, []string(nil))
+	wantEqual(t, "writes", store.writes, []string{"activate feed"})
+}
+
 func TestRegisterPausesNothingWhenTheContextEnded(t *testing.T) {
 	t.Parallel()
 
@@ -272,7 +352,7 @@ func TestBootPausePausesAPluginAtTheApplicationsOwnStep(t *testing.T) {
 	})
 
 	assertErrorFree(t, err)
-	wantEqual(t, "records", held(t, store), map[string]pluginkit.PluginRecord{"forum": {
+	wantEqual(t, "records", storedRecords(t, store), map[string]pluginkit.PluginRecord{"forum": {
 		ID: "forum", State: pluginkit.PluginPaused, Step: pluginkit.StepRoles, LastError: "the role \"editor\" is taken",
 	}})
 }
@@ -342,7 +422,7 @@ func TestStartedActivatesAPausedPluginThatStarted(t *testing.T) {
 
 	assertErrorFree(t, err)
 	wantEqual(t, "writes", store.writes, []string{"activate feed"})
-	wantEqual(t, "feed", held(t, store)["feed"], record("feed", pluginkit.PluginActive))
+	wantEqual(t, "feed", storedRecords(t, store)["feed"], record("feed", pluginkit.PluginActive))
 }
 
 func TestStartedWritesNothingWhenTheContextEnded(t *testing.T) {

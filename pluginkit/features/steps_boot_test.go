@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 
@@ -75,6 +76,15 @@ func (s *bootStore) Activate(ctx context.Context, id string) error {
 	return s.inner.Activate(ctx, id)
 }
 
+// Deactivate notes the write and deactivates id, or answers the failure the scenario set.
+func (s *bootStore) Deactivate(ctx context.Context, id string) error {
+	s.writes++
+	if s.writeErr != nil {
+		return s.writeErr
+	}
+	return s.inner.Deactivate(ctx, id)
+}
+
 // Pause notes the write and pauses id at step with reason, or answers the failure the scenario set.
 func (s *bootStore) Pause(ctx context.Context, id string, step pluginkit.Step, reason string) error {
 	s.writes++
@@ -117,7 +127,6 @@ type bootWorld struct {
 	writeErr     error
 	cancel       context.CancelFunc
 	store        *bootStore
-	booted       bool
 	registered   []string
 	startCalls   []string
 	started      []string
@@ -163,10 +172,10 @@ func (w *bootWorld) seed(list, state string) {
 	}
 }
 
-// pausedAt seeds the plugin id as paused at step with its error text before the boot, and checks that record after.
+// pausedAt seeds the plugin id as paused at step with text before the store opens, and checks that record after.
 func (w *bootWorld) pausedAt(id, step, text string) error {
 	want := pluginkit.PluginRecord{ID: id, State: pluginkit.PluginPaused, Step: pluginkit.Step(step), LastError: text}
-	if !w.booted {
+	if w.store == nil {
 		w.seeds[id] = want
 		return nil
 	}
@@ -245,14 +254,37 @@ func (w *bootWorld) accept(ctx context.Context, boot *pluginkit.Boot,
 	return kept, nil
 }
 
+// openStore returns the scenario's store, which holds the seeded records when it first opens.
+func (w *bootWorld) openStore() *bootStore {
+	if w.store == nil {
+		records := slices.Collect(maps.Values(w.seeds))
+		w.store = &bootStore{inner: pluginstoretest.NewMemory(records...), readErr: w.readErr, writeErr: w.writeErr}
+	}
+	return w.store
+}
+
+// turnOff makes the application turn the plugin id off.
+func (w *bootWorld) turnOff(id string) error {
+	return w.openStore().Deactivate(w.t.Context(), id)
+}
+
+// turnOn makes the application turn the plugin id on.
+func (w *bootWorld) turnOn(id string) error {
+	return w.openStore().Activate(w.t.Context(), id)
+}
+
+// registerForCommand registers the plugins a boot registers, as a command of the application does.
+func (w *bootWorld) registerForCommand() error {
+	records, err := w.openStore().Records(w.t.Context())
+	if err != nil {
+		return err
+	}
+	pluginkit.RegisterEach(pluginkit.EntriesToRegister(w.entries(), records), func(id string) string { return id })
+	return nil
+}
+
 // bootPlugins boots the compiled plugins as an application does, noting what started and how the boot ended.
 func (w *bootWorld) bootPlugins() error {
-	var seeds []pluginkit.PluginRecord
-	for _, record := range w.seeds {
-		seeds = append(seeds, record)
-	}
-	w.store = &bootStore{inner: pluginstoretest.NewMemory(seeds...), readErr: w.readErr, writeErr: w.writeErr}
-	w.booted = true
 	ctx, cancel := context.WithCancel(w.t.Context())
 	defer cancel()
 	w.cancel = cancel
@@ -262,7 +294,7 @@ func (w *bootWorld) bootPlugins() error {
 
 // run registers, accepts and starts the plugins, answering the error that stopped the boot.
 func (w *bootWorld) run(ctx context.Context) error {
-	boot, err := pluginkit.NewBoot(ctx, w.store)
+	boot, err := pluginkit.NewBoot(ctx, w.openStore())
 	if err != nil {
 		return err
 	}
@@ -278,14 +310,14 @@ func (w *bootWorld) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	started, err := host.StartEach(ctx)
+	startOutcome, err := host.StartEach(ctx)
 	if err != nil {
 		return err
 	}
-	for _, plugin := range started.Started {
+	for _, plugin := range startOutcome.Started {
 		w.started = append(w.started, plugin.ID)
 	}
-	return boot.Started(ctx, started)
+	return boot.Started(ctx, startOutcome)
 }
 
 // settled answers the error that stopped the boot, if one did.
@@ -344,10 +376,18 @@ func (w *bootWorld) recordsClean(id, state string) error {
 	return w.holds(pluginkit.PluginRecord{ID: id, State: pluginkit.PluginState(state)})
 }
 
-// notWritten checks that the boot wrote nothing to the store.
+// notWritten checks that nothing was written to the store.
 func (w *bootWorld) notWritten() error {
 	if w.store.writes > 0 {
 		return fmt.Errorf("the store was written %d times, want none", w.store.writes)
+	}
+	return nil
+}
+
+// registeredInOrder checks that exactly the Registers of the plugins of list ran, in order.
+func (w *bootWorld) registeredInOrder(list string) error {
+	if want := names(list); !slices.Equal(w.registered, want) {
+		return fmt.Errorf("the Register of %q ran, want %q", w.registered, want)
 	}
 	return nil
 }
@@ -382,6 +422,8 @@ func givenBoot(sc *godog.ScenarioContext, w *bootWorld) {
 	sc.Step(`^the store holds no record$`, w.noRecord)
 	sc.Step(`^the store records (.+) as (active|inactive|not installed)$`, w.seed)
 	sc.Step(`^the store records "([^"]*)" as paused at "([^"]*)" with "(.*)"$`, w.pausedAt)
+	sc.Step(`^the application turns "([^"]*)" off$`, w.turnOff)
+	sc.Step(`^the application turns "([^"]*)" on$`, w.turnOn)
 	sc.Step(`^the Register of "([^"]*)" fails with "([^"]*)"$`, func(id, text string) { set(w.registerFail, id, text) })
 	sc.Step(`^the Register of "([^"]*)" panics with "([^"]*)"$`, func(id, text string) { set(w.registerBoom, id, text) })
 	sc.Step(`^the Register of "([^"]*)" fails with an error whose text panics with "([^"]*)"$`,
@@ -399,15 +441,17 @@ func givenBoot(sc *godog.ScenarioContext, w *bootWorld) {
 	sc.Step(`^the store fails to write with "([^"]*)"$`, w.writeFails)
 }
 
-// thenBoot registers the step that boots and the steps that check what the boot did.
+// thenBoot registers the steps that run a boot or a command and the steps that check what it did.
 func thenBoot(sc *godog.ScenarioContext, w *bootWorld) {
 	sc.Step(`^the application boots its plugins$`, w.bootPlugins)
+	sc.Step(`^a command of the application registers its plugins$`, w.registerForCommand)
 	sc.Step(`^((?:"[^"]*"(?:, | and )?)+) started(?:, in that order)?$`, w.startedInOrder)
 	sc.Step(`^"([^"]*)" never started$`, w.neverStarted)
 	sc.Step(`^the store records "([^"]*)" as (active|inactive|not installed) with no error$`, w.recordsClean)
 	sc.Step(`^the store records "([^"]*)" as (active|inactive|not installed) with no step and no error$`, w.recordsClean)
 	sc.Step(`^the store was not written$`, w.notWritten)
 	sc.Step(`^the store holds no record of "([^"]*)"$`, w.noRecordOf)
+	sc.Step(`^the Register of (.+) ran, in that order$`, w.registeredInOrder)
 	sc.Step(`^the Register of "([^"]*)" never ran$`, w.neverRegistered)
 	sc.Step(`^the boot reports that its context ended$`, w.contextEnded)
 	sc.Step(`^the boot fails with: (.+)$`, w.failedWith)

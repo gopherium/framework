@@ -34,6 +34,8 @@ type PluginStore interface {
 	Records(ctx context.Context) (map[string]PluginRecord, error)
 	// Activate marks the plugin id active and clears its step and its error, adding its record when it has none.
 	Activate(ctx context.Context, id string) error
+	// Deactivate marks the plugin id inactive and clears its step and its error, adding its record when it has none.
+	Deactivate(ctx context.Context, id string) error
 	// Pause marks the plugin id paused at step, kept as written, with reason, adding its record when it has none.
 	Pause(ctx context.Context, id string, step Step, reason string) error
 }
