@@ -16,7 +16,7 @@ func TestAListFileIsReadWithEveryField(t *testing.T) {
 	listFile := signText(`{"type": "list", "format": 1, "serial": 20, "expires": "2027-01-31T00:00:00Z",
 		"stores": [{"version": "0.22.0", "platform": "linux/amd64", "checksum": "c2", "archive": `+archiveText+`}],
 		"plugins": [{
-			"id": "events", "name": "Events", "description": "Takes reservations.",
+			"id": "events", "did": "did:example:events", "name": "Events", "description": "Takes reservations.",
 			"authors": [{"name": "Maria Perez", "url": "https://example.com/maria"}, {"name": "Ana Lopez"}],
 			"security": [{"url": "https://example.com/maria/security"}],
 			"license": "Apache-2.0", "source_url": "https://example.com/maria/events",
@@ -32,7 +32,7 @@ func TestAListFileIsReadWithEveryField(t *testing.T) {
 		Serial: 20, Expires: january(31),
 		Stores: []catalog.Store{{Version: "0.22.0", Platform: "linux/amd64", Checksum: "c2", Archive: archive}},
 		Plugins: []catalog.Plugin{{
-			ID: "events", Name: "Events", Description: "Takes reservations.",
+			ID: "events", DID: "did:example:events", Name: "Events", Description: "Takes reservations.",
 			Authors:          []catalog.Author{{Name: "Maria Perez", URL: "https://example.com/maria"}, {Name: "Ana Lopez"}},
 			SecurityContacts: []catalog.SecurityContact{{URL: "https://example.com/maria/security"}},
 			License:          "Apache-2.0", SourceURL: "https://example.com/maria/events",

@@ -4,6 +4,8 @@ Feature: Checking a plugin before a repository lists it
   how long a text can be. The check names every broken rule at once, so
   an author corrects all of them in one go. What the list already has is
   not checked again, so a rule that gets stricter stops no update.
+  A plugin can have a decentralized identifier, a DID. It belongs to one
+  plugin and never changes, wherever its authors publish the plugin.
 
   Background:
     Given a repository that lists the plugin "events" called "Events"
@@ -43,6 +45,17 @@ Feature: Checking a plugin before a repository lists it
     Given an author's plugin has no security contact
     When an author offers the plugin "bookings" called "Bookings"
     Then it is not accepted, because of "security contact"
+
+  Scenario: The DID of another plugin is not free
+    Given "events" has the DID "did:example:a1b2"
+    And an author's plugin has the DID "did:example:a1b2"
+    When an author offers the plugin "bookings" called "Bookings"
+    Then it is not accepted, because of "did:example:a1b2" and "events"
+
+  Scenario: The DID of a listed plugin cannot change
+    Given "events" has the DID "did:example:events"
+    When the author of "events" changes its DID to "did:example:bookings"
+    Then it is not accepted, because of "did:example:bookings" and "did:example:events"
 
   Scenario: The id of a closed plugin stays taken
     Given "events" was closed because "it lets strangers read drafts"

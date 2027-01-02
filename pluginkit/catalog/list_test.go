@@ -38,11 +38,12 @@ func newList() catalog.List {
 			{Version: "0.22.0", Platform: "linux/arm64", Checksum: "store-22-arm"},
 		},
 		Plugins: []catalog.Plugin{
-			{ID: "gallery", Name: "Gallery", ClosedReason: "it lets strangers read drafts", Versions: []catalog.PluginVersion{
-				{Version: "0.3.0", Builds: []catalog.Build{newBuild("0.3.0", "store-22")}},
-			}},
 			{
-				ID: "events", Name: "Events", Description: "Takes reservations.",
+				ID: "gallery", DID: "did:example:gallery", Name: "Gallery", ClosedReason: "it lets strangers read drafts",
+				Versions: []catalog.PluginVersion{{Version: "0.3.0", Builds: []catalog.Build{newBuild("0.3.0", "store-22")}}},
+			},
+			{
+				ID: "events", DID: "did:example:events", Name: "Events", Description: "Takes reservations.",
 				Authors:          []catalog.Author{{Name: "Maria Perez", URL: "https://example.com/maria"}},
 				SecurityContacts: []catalog.SecurityContact{{URL: "https://example.com/maria/security"}},
 				License:          "Apache-2.0", SourceURL: "https://example.com/maria/events",

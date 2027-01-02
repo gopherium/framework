@@ -49,6 +49,7 @@ func newVersion(id, version string, publishedAt time.Time, stores ...catalog.Sto
 func newLastList() catalog.List {
 	store, armStore := newStore("0.22.0", "linux/amd64"), newStore("0.22.0", "linux/arm64")
 	events := newPlugin("events", "Events")
+	events.DID = "did:example:events"
 	events.Versions = []catalog.PluginVersion{
 		newVersion("events", "0.0.2", january(4), store, armStore), newVersion("events", "0.0.1", january(2), store),
 	}
@@ -73,11 +74,29 @@ func newSigner() catalog.Signer {
 	return catalog.Signer{ListKeys: publicKeys(listKey), MaxListSize: 1 << 20, MaxValidity: 40 * 24 * time.Hour}
 }
 
+// checkChangesCanBeSigned checks that the next list can be signed with each of changes.
+func checkChangesCanBeSigned(t *testing.T, changes map[string]func(list *catalog.List)) {
+	t.Helper()
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			lastFile := catalogtest.SignList(t, newLastList(), listKey)
+			list := newNextList()
+			change(&list)
+
+			if err := newSigner().CheckList(list, lastFile, january(10)); err != nil {
+				t.Errorf("CheckList() = %v, want nil", err)
+			}
+		})
+	}
+}
+
 func TestAListThatFollowsTheLastOneCanBeSigned(t *testing.T) {
 	t.Parallel()
 
 	newestStore := newStore("0.23.0", "linux/amd64")
-	for name, change := range map[string]func(list *catalog.List){
+	checkChangesCanBeSigned(t, map[string]func(list *catalog.List){
 		"nothing new":                func(*catalog.List) {},
 		"the longest validity":       func(list *catalog.List) { list.Expires = january(10).Add(40 * 24 * time.Hour) },
 		"the time of now as serial":  func(list *catalog.List) { list.Serial = january(10).Unix() },
@@ -127,19 +146,21 @@ func TestAListThatFollowsTheLastOneCanBeSigned(t *testing.T) {
 		"an archive that moved": func(list *catalog.List) {
 			list.Plugins[0].Versions[0].Builds[0].Archive = newArchive("moved")
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	})
+}
 
-			lastFile := catalogtest.SignList(t, newLastList(), listKey)
-			list := newNextList()
-			change(&list)
+func TestAFirstDIDCanBeSigned(t *testing.T) {
+	t.Parallel()
 
-			if err := newSigner().CheckList(list, lastFile, january(10)); err != nil {
-				t.Errorf("CheckList() = %v, want nil", err)
-			}
-		})
-	}
+	checkChangesCanBeSigned(t, map[string]func(list *catalog.List){
+		"a closed plugin": func(list *catalog.List) { list.Plugins[1].DID = "did:example:gallery" },
+		"a new plugin": func(list *catalog.List) {
+			plugin := newPlugin("photos", "Photos")
+			plugin.DID = "did:example:photos"
+			plugin.Versions = []catalog.PluginVersion{newVersion("photos", "0.0.1", january(10), list.Stores...)}
+			list.Plugins = append(list.Plugins, plugin)
+		},
+	})
 }
 
 // listMistake is a change that makes a mistake in the next list, and what the error names.
@@ -215,7 +236,7 @@ func TestAWrongPluginStopsTheList(t *testing.T) {
 
 	checkMistakesStopTheList(t, []listMistake{
 		{"a plugin there twice", func(list *catalog.List) { list.Plugins = append(list.Plugins, list.Plugins[0]) },
-			[]string{`plugin "events"`, "twice"}},
+			[]string{"cannot be signed:\nthe plugin \"events\": it is there twice"}},
 		{"a plugin that is gone", func(list *catalog.List) { list.Plugins = list.Plugins[1:] },
 			[]string{`plugin "events"`, "closed_reason"}},
 		{"a closed plugin that is gone", func(list *catalog.List) { list.Plugins = list.Plugins[:1] },
@@ -242,6 +263,31 @@ func TestAWrongPluginStopsTheList(t *testing.T) {
 			[]string{`plugin "events"`, `version "0.0.2"`, "2027-01-11T00:00:00Z is in the future"}},
 		{"a version with another date", func(list *catalog.List) { list.Plugins[0].Versions[0].PublishedAt = january(5) },
 			[]string{`plugin "events"`, `version "0.0.2"`, "2027-01-05", "2027-01-04"}},
+	})
+}
+
+func TestAWrongDIDStopsTheList(t *testing.T) {
+	t.Parallel()
+
+	checkMistakesStopTheList(t, []listMistake{
+		{"a did that changed", func(list *catalog.List) { list.Plugins[0].DID = "did:example:bookings" },
+			[]string{`plugin "events": the did is "did:example:bookings", and has to stay "did:example:events"`}},
+		{"a did that is gone", func(list *catalog.List) { list.Plugins[0].DID = "" },
+			[]string{`plugin "events": the did is "", and has to stay "did:example:events"`}},
+		{"the did of a plugin that closes and is gone", func(list *catalog.List) {
+			list.Plugins[0] = catalog.Plugin{ID: "events", ClosedReason: "it sends mail to strangers"}
+		}, []string{`plugin "events": the did is "", and has to stay "did:example:events"`}},
+		{"a did of a wrong form", func(list *catalog.List) { list.Plugins[1].DID = "gallery" },
+			[]string{`plugin "gallery": the did "gallery" is no decentralized identifier`}},
+		{"one did for an open and a closed plugin", func(list *catalog.List) { list.Plugins[1].DID = "did:example:events" },
+			[]string{`plugin "gallery": the did "did:example:events" is the one of the plugin "events"`}},
+		{"one did in two spellings", func(list *catalog.List) { list.Plugins[1].DID = "did:example:EVENTS" },
+			[]string{`plugin "gallery": the did "did:example:EVENTS" is the one of the plugin "events"`}},
+		{"the did of a closed plugin for a new one", func(list *catalog.List) {
+			plugin := newPlugin("photos", "Photos", "0.0.1")
+			list.Plugins[1].DID, plugin.DID = "did:example:gallery", "did:example:gallery"
+			list.Plugins = append(list.Plugins, plugin)
+		}, []string{`plugin "photos": the did "did:example:gallery" is the one of the plugin "gallery"`}},
 	})
 }
 

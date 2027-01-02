@@ -43,7 +43,9 @@ type Store struct {
 
 // Plugin is one plugin of a repository.
 type Plugin struct {
-	ID   string `json:"id"`
+	ID string `json:"id"`
+	// DID is the decentralized identifier of the plugin, such as did:web:example.com, or empty. Once set it never changes.
+	DID  string `json:"did"`
 	Name string `json:"name"`
 	// Description says in one plain text what the plugin does.
 	Description      string            `json:"description"`

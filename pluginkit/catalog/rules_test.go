@@ -3,6 +3,7 @@
 package catalog_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,7 +15,7 @@ func newRules() catalog.Rules {
 	return catalog.Rules{
 		ReservedIDs: []string{"feed"}, ReservedNames: []string{"RSS Feed"},
 		AllowedLicenses: []string{"Apache-2.0", "MIT"},
-		MaxIDLength:     20, MaxNameLength: 30, MaxDescriptionLength: 60,
+		MaxIDLength:     20, MaxDIDLength: 40, MaxNameLength: 30, MaxDescriptionLength: 60,
 	}
 }
 
@@ -147,6 +148,94 @@ func TestAWrongDescriptionIsRejected(t *testing.T) {
 	}
 }
 
+func TestADIDOfAnyMethodIsAccepted(t *testing.T) {
+	t.Parallel()
+
+	for _, did := range []string{
+		"did:example:photos", "did:web:example.com%3A8443:maria:photos", "did:a1:Z_6-k.9", "did:example:caf%c3%A9",
+		"did:9::p", "did:example:" + strings.Repeat("p", 28),
+	} {
+		plugin := newPlugin("photos", "Photos", "0.0.1")
+		plugin.DID = did
+
+		if err := newRules().CheckPlugin(plugin, newList().Plugins); err != nil {
+			t.Errorf("CheckPlugin() = %v for the did %s, want nil", err, did)
+		}
+	}
+}
+
+func TestAWrongDIDIsRejected(t *testing.T) {
+	t.Parallel()
+
+	for _, did := range []string{
+		"photos", "did", "did:", "did:example", "did:example:", "did::photos", "did:example:photos:", "did:exam-ple:photos",
+		"did:Example:photos", "DID:example:photos", "my did:example:photos", "did:example:my photos", "did:example:photos\n",
+		"did:example:photos%", "did:example:photos%2", "did:example:photos%2g", "did:example:photos/1",
+		"did:example:photos#key", "did:example:photos?service=files", "https://example.com/photos",
+	} {
+		t.Run(did, func(t *testing.T) {
+			t.Parallel()
+
+			plugin := newPlugin("photos", "Photos", "0.0.1")
+			plugin.DID = did
+
+			checkRejected(t, plugin, "the did "+strconv.Quote(did)+" is no decentralized identifier such as did:web:example.com")
+		})
+	}
+}
+
+func TestALetterOfAnotherAlphabetShowsInTheErrorOfADID(t *testing.T) {
+	t.Parallel()
+
+	plugin := newPlugin("photos", "Photos", "0.0.1")
+	plugin.DID = "did:example:ph\u043etos"
+
+	checkRejected(t, plugin, `the did "did:example:ph\u043etos" is no decentralized identifier`)
+}
+
+func TestADIDTooLongIsRejected(t *testing.T) {
+	t.Parallel()
+
+	plugin := newPlugin("photos", "Photos", "0.0.1")
+	plugin.DID = "did:example:" + strings.Repeat("p", 29)
+
+	checkRejected(t, plugin, "the did has 41 characters, and can have at most 40")
+}
+
+func TestTheDIDOfAnotherPluginIsRejected(t *testing.T) {
+	t.Parallel()
+
+	for did, id := range map[string]string{
+		"did:example:events": "events", "did:example:EVENTS": "events", "did:example:gallery": "gallery",
+	} {
+		plugin := newPlugin("photos", "Photos", "0.0.1")
+		plugin.DID = did
+
+		checkRejected(t, plugin, `the did "`+did+`" is the one of the plugin "`+id+`"`)
+	}
+}
+
+func TestAListedPluginGetsADIDOnce(t *testing.T) {
+	t.Parallel()
+
+	listedPlugin := newPlugin("photos", "Photos", "0.0.1")
+	plugin := listedPlugin
+	plugin.DID = "did:example:photos"
+
+	if err := newRules().CheckPlugin(plugin, []catalog.Plugin{listedPlugin}); err != nil {
+		t.Errorf("CheckPlugin() = %v for the first did of a listed plugin, want nil", err)
+	}
+
+	listedPlugin.DID = "did:example:photos"
+	for _, did := range []string{"", "did:example:pictures"} {
+		plugin.DID = did
+
+		err := newRules().CheckPlugin(plugin, []catalog.Plugin{listedPlugin})
+
+		checkErrorNames(t, err, `the did is "`+did+`", and has to stay "did:example:photos"`)
+	}
+}
+
 func TestAWrongAuthorContactLicenseOrSourceIsRejected(t *testing.T) {
 	t.Parallel()
 
@@ -240,8 +329,8 @@ func TestWrongVersionsAreRejected(t *testing.T) {
 func TestEveryBrokenRuleIsNamedAtOnce(t *testing.T) {
 	t.Parallel()
 
-	checkRejected(t, catalog.Plugin{ID: "Photos_1"}, `"Photos_1"`, "the name", "the description", "no author",
-		"no security contact", "the license", "source_url", "no version")
+	checkRejected(t, catalog.Plugin{ID: "Photos_1", DID: "photos"}, `"Photos_1"`, `the did "photos"`, "the name",
+		"the description", "no author", "no security contact", "the license", "source_url", "no version")
 }
 
 func TestNoNewPluginPassesEmptyRules(t *testing.T) {
@@ -256,7 +345,7 @@ func TestWhatTheListHasIsNotCheckedAgain(t *testing.T) {
 	t.Parallel()
 
 	stricterRules := catalog.Rules{ReservedIDs: []string{"photos"}, ReservedNames: []string{"Photos"}}
-	for _, listedPlugin := range []catalog.Plugin{newPlugin("photos", "Photos", "0.0.1"), {ID: "photos"}} {
+	for _, listedPlugin := range []catalog.Plugin{newPlugin("photos", "Photos", "0.0.1"), {ID: "photos", DID: "photos"}} {
 		plugin := listedPlugin
 		plugin.Versions = []catalog.PluginVersion{{Version: "0.0.2"}, {Version: "0.0.1"}}
 
@@ -270,6 +359,7 @@ func TestWhatChangesInAListedPluginIsChecked(t *testing.T) {
 	t.Parallel()
 
 	for want, change := range map[string]func(plugin *catalog.Plugin){
+		"the did":                func(plugin *catalog.Plugin) { plugin.DID = "photos" },
 		"the name":               func(plugin *catalog.Plugin) { plugin.Name = "Events" },
 		"the description":        func(plugin *catalog.Plugin) { plugin.Description = "" },
 		"no author":              func(plugin *catalog.Plugin) { plugin.Authors = nil },

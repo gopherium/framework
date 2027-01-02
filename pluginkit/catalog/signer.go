@@ -178,7 +178,8 @@ func checkVersionAndPlatform(store Store) error {
 func checkPlugins(list List, lastPlugins []Plugin, now time.Time) error {
 	var errs []error
 	for i, plugin := range list.Plugins {
-		pluginErrs := []error{checkVersions(plugin)}
+		lastPlugin := pluginOf(lastPlugins, plugin.ID)
+		pluginErrs := []error{checkVersions(plugin), checkDID(plugin, lastPlugin.DID, list.Plugins[:i])}
 		if !listedIDPattern.MatchString(plugin.ID) {
 			pluginErrs = append(pluginErrs, errors.New("its id can only have lower case letters, digits and hyphens, "+
 				"and has to start with a letter"))
@@ -186,7 +187,6 @@ func checkPlugins(list List, lastPlugins []Plugin, now time.Time) error {
 		if pluginOf(list.Plugins[:i], plugin.ID).ID != "" {
 			pluginErrs = append(pluginErrs, errors.New("it is there twice"))
 		}
-		lastPlugin := pluginOf(lastPlugins, plugin.ID)
 		for _, pluginVersion := range plugin.Versions {
 			lastVersion := versionOf(lastPlugin, pluginVersion.Version)
 			pluginErrs = append(pluginErrs, labelErrors(fmt.Sprintf("the version %q", pluginVersion.Version),

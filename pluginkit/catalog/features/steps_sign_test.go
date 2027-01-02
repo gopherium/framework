@@ -143,6 +143,31 @@ func (w *signWorld) changeBuild(id string) error {
 	return nil
 }
 
+// setDID gives the plugin id the DID did in the next list.
+func (w *signWorld) setDID(id, did string) error {
+	plugin, err := w.nextPlugin(id)
+	if err != nil {
+		return err
+	}
+	plugin.DID = did
+	return nil
+}
+
+// setLastDID gives the plugin id the DID did in the last list, and signs that list again.
+func (w *signWorld) setLastDID(id, did string) error {
+	lastList, err := catalog.ReadList(w.lastFile, w.signer.ListKeys)
+	if err != nil {
+		return err
+	}
+	for i := range lastList.Plugins {
+		if lastList.Plugins[i].ID == id {
+			lastList.Plugins[i].DID = did
+		}
+	}
+	w.lastFile = catalogtest.SignList(w.t, *lastList, listKey)
+	return nil
+}
+
 // renameVersion calls version of the plugin id newVersion in the next list, with the builds it has.
 func (w *signWorld) renameVersion(version, id, newVersion string) error {
 	plugin, err := w.nextPlugin(id)
@@ -226,6 +251,19 @@ func (w *signWorld) checkClosed(ctx context.Context, lastSerial int64, id, reaso
 	return checkErrorNames(err, `"`+id+`" "`+reason+`"`)
 }
 
+// checkDID checks that a program that last read the list lastSerial reads the DID did of the plugin id.
+func (w *signWorld) checkDID(ctx context.Context, lastSerial int64, did, id string) error {
+	list, err := w.fetchNextList(ctx, lastSerial)
+	if err != nil {
+		return err
+	}
+	plugin, err := list.Plugin(id)
+	if err == nil && plugin.DID != did {
+		err = fmt.Errorf("the program reads the DID %q", plugin.DID)
+	}
+	return err
+}
+
 // bindSignSteps binds the steps of sign.feature.
 func bindSignSteps(sc *godog.ScenarioContext, w *signWorld) {
 	sc.Step(`^it is (\S+), and a list can be valid for (\d+) days$`, w.setDateAndValidity)
@@ -236,6 +274,8 @@ func bindSignSteps(sc *godog.ScenarioContext, w *signWorld) {
 	sc.Step(`^the next list opens "([^"]*)"$`, func(id string) error { return w.setClosedReason(id, "") })
 	sc.Step(`^the next list does not name "([^"]*)"$`, w.removePlugin)
 	sc.Step(`^the next list has another checksum for the build of "([^"]*)"$`, w.changeBuild)
+	sc.Step(`^the next list gives "([^"]*)" the DID "([^"]*)"$`, w.setDID)
+	sc.Step(`^the last list gives "([^"]*)" the DID "([^"]*)"$`, w.setLastDID)
 	sc.Step(`^the next list calls the version (\S+) of "([^"]*)" (\S+)$`, w.renameVersion)
 	sc.Step(`^the last list has the store of the version (\S+)$`, w.checkLastStore)
 	sc.Step(`^the next list gives the same store the version (\S+)$`, func(version string) {
@@ -252,6 +292,7 @@ func bindSignSteps(sc *godog.ScenarioContext, w *signWorld) {
 	sc.Step(`^the next list is signed$`, func() { w.signNextList(listKey) })
 	sc.Step(`^the next list is signed with the timestamp key$`, func() { w.signNextList(timestampKey) })
 	sc.Step(`^a program that last read the list (\d+) finds the version (\S+) of "([^"]*)"$`, w.checkNewestVersion)
+	sc.Step(`^a program that last read the list (\d+) reads the DID "([^"]*)" of "([^"]*)"$`, w.checkDID)
 	sc.Step(`^a program that last read the list (\d+) is told that "([^"]*)" was closed because "([^"]*)"$`, w.checkClosed)
 	sc.Step(`^it is not signed, because of (.*)$`, func(quotedTexts string) error {
 		if w.nextFile != nil {

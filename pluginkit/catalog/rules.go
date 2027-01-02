@@ -18,14 +18,19 @@ var newIDPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 // versionPattern matches three numbers that dots join, none with a zero in front.
 var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
+// didPattern matches a decentralized identifier as the W3C defines it, such as did:web:example.com.
+var didPattern = regexp.MustCompile(`^did:[a-z0-9]+:(:*([A-Za-z0-9._-]|%[0-9A-Fa-f]{2}))+$`)
+
 // Rules is what a repository asks of a plugin before it lists it. Empty Rules let no new plugin pass.
 type Rules struct {
 	// ReservedIDs and ReservedNames are what no new plugin can be called, such as the plugins a program has built in.
 	ReservedIDs, ReservedNames []string
 	// AllowedLicenses are the SPDX identifiers of the licenses a plugin can have.
 	AllowedLicenses []string
-	// MaxIDLength, MaxNameLength and MaxDescriptionLength count characters. MaxNameLength is for an author's name too.
-	MaxIDLength, MaxNameLength, MaxDescriptionLength int
+	// MaxIDLength, MaxDIDLength and MaxDescriptionLength are the most characters these texts can have.
+	MaxIDLength, MaxDIDLength, MaxDescriptionLength int
+	// MaxNameLength is the most characters the name of a plugin or of an author can have.
+	MaxNameLength int
 }
 
 // CheckPlugin returns every rule plugin breaks, and accepts each field that is the same in listedPlugins.
@@ -38,6 +43,8 @@ func (r Rules) CheckPlugin(plugin Plugin, listedPlugins []Plugin) error {
 		err       error
 	}{
 		{isNew, r.checkID(plugin.ID, listedPlugins)},
+		{plugin.DID != listedPlugin.DID, field{"did", plugin.DID}.checkLength(r.MaxDIDLength)},
+		{plugin.DID != listedPlugin.DID, checkDID(plugin, listedPlugin.DID, listedPlugins)},
 		{plugin.Name != listedPlugin.Name, r.checkName(plugin, listedPlugins)},
 		{plugin.Description != listedPlugin.Description,
 			field{"description", plugin.Description}.checkText(r.MaxDescriptionLength)},
@@ -142,6 +149,27 @@ func checkNotClosed(plugin Plugin) error {
 		return nil
 	}
 	return fmt.Errorf("the id %q stays taken, because the plugin was closed: %s", plugin.ID, plugin.ClosedReason)
+}
+
+// checkDID returns what is wrong with the DID of plugin, which was listedDID before, beside the other ones of plugins.
+func checkDID(plugin Plugin, listedDID string, plugins []Plugin) error {
+	var errs []error
+	if listedDID != "" && plugin.DID != listedDID {
+		errs = append(errs, fmt.Errorf("the did is %+q, and has to stay %q", plugin.DID, listedDID))
+	}
+	if plugin.DID == "" {
+		return errors.Join(errs...)
+	}
+	if !didPattern.MatchString(plugin.DID) {
+		errs = append(errs, fmt.Errorf("the did %+q is no decentralized identifier such as did:web:example.com", plugin.DID))
+	}
+	index := slices.IndexFunc(plugins, func(other Plugin) bool {
+		return strings.EqualFold(other.DID, plugin.DID) && other.ID != plugin.ID
+	})
+	if index >= 0 {
+		errs = append(errs, fmt.Errorf("the did %+q is the one of the plugin %q", plugin.DID, plugins[index].ID))
+	}
+	return errors.Join(errs...)
 }
 
 // checkVersions returns what is wrong with the versions of plugin, and accepts a closed plugin that has none.

@@ -1,9 +1,10 @@
 Feature: Checking a list before it is signed
   A signed list reaches every site within hours, and a mistake in it
   cannot be called back. So the next list is compared with the last one
-  before it is signed. No plugin can disappear, no build can change, and
-  a plugin that was closed cannot open again by accident. A plugin that
-  does harm can always be closed.
+  before it is signed. No plugin can disappear, no build and no
+  decentralized identifier (DID) can change, and a plugin that was
+  closed cannot open again by accident. A plugin that does harm can
+  always be closed.
 
   Background:
     Given it is 2027-01-02, and a list can be valid for 90 days
@@ -33,6 +34,23 @@ Feature: Checking a list before it is signed
     Given the next list calls the version 0.0.1 of "events" 0.0.2
     When the next list is signed
     Then it is not signed, because of "events", "0.0.2" and "0.0.1"
+
+  Scenario: A plugin gets its DID
+    Given the next list gives "events" the DID "did:example:events"
+    When the next list is signed
+    Then a program that last read the list 20 reads the DID "did:example:events" of "events"
+
+  Scenario: A DID that changes stops the list
+    Given the last list gives "events" the DID "did:example:events"
+    And the next list gives "events" the DID "did:example:bookings"
+    When the next list is signed
+    Then it is not signed, because of "did:example:bookings" and "did:example:events"
+
+  Scenario: A DID that two plugins share stops the list
+    Given the next list gives "events" the DID "did:example:a1b2"
+    And the next list gives "gallery" the DID "did:example:a1b2"
+    When the next list is signed
+    Then it is not signed, because of "gallery", "did:example:a1b2" and "events"
 
   Scenario: A store that gets another version stops the list
     Given the last list has the store of the version 0.22.0

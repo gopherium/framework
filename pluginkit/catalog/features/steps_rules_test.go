@@ -25,7 +25,7 @@ type rulesWorld struct {
 // newRulesWorld returns the world of one scenario.
 func newRulesWorld() *rulesWorld {
 	return &rulesWorld{
-		rules: catalog.Rules{MaxIDLength: 38, MaxNameLength: 50, MaxDescriptionLength: 140},
+		rules: catalog.Rules{MaxIDLength: 38, MaxDIDLength: 32, MaxNameLength: 50, MaxDescriptionLength: 140},
 		template: catalog.Plugin{
 			Description: "Does one thing.", License: "MIT", SourceURL: "https://example.com/source",
 			Authors:          []catalog.Author{{Name: "Maria Perez"}},
@@ -100,6 +100,7 @@ func bindRulesSteps(sc *godog.ScenarioContext, w *rulesWorld) {
 			w.rules.AllowedLicenses, w.rules.MaxNameLength = []string{license}, maxLength
 		})
 	sc.Step(`^"events" has the license "([^"]*)"$`, func(license string) { w.listedPlugins[0].License = license })
+	sc.Step(`^"events" has the DID "([^"]*)"$`, func(did string) { w.listedPlugins[0].DID = did })
 	sc.Step(`^"events" was closed because "([^"]*)"$`, func(reason string) { w.listedPlugins[0].ClosedReason = reason })
 	sc.Step(`^an author's plugin has the license "([^"]*)" and the source address "([^"]*)"$`,
 		func(license, address string) { w.template.License, w.template.SourceURL = license, address })
@@ -107,6 +108,7 @@ func bindRulesSteps(sc *godog.ScenarioContext, w *rulesWorld) {
 		w.template.Authors = []catalog.Author{{Name: name}, {Name: otherName}}
 	})
 	sc.Step(`^an author's plugin has no security contact$`, func() { w.template.SecurityContacts = nil })
+	sc.Step(`^an author's plugin has the DID "([^"]*)"$`, func(did string) { w.template.DID = did })
 	sc.Step(`^an author offers the plugin "([^"]*)" called "([^"]*)"$`, w.offerPlugin)
 	sc.Step(`^an author offers the plugin "([^"]*)" with the versions "([^"]*)"$`, w.offerVersions)
 	sc.Step(`^the author of "([^"]*)" offers the version (\S+)$`, func(id, version string) error {
@@ -118,6 +120,9 @@ func bindRulesSteps(sc *godog.ScenarioContext, w *rulesWorld) {
 		return w.offerChange(id, func(plugin *catalog.Plugin) {
 			plugin.Authors = []catalog.Author{{Name: plugin.Authors[0].Name, URL: address}}
 		})
+	})
+	sc.Step(`^the author of "([^"]*)" changes its DID to "([^"]*)"$`, func(id, did string) error {
+		return w.offerChange(id, func(plugin *catalog.Plugin) { plugin.DID = did })
 	})
 	sc.Step(`^it is accepted$`, func() error { return w.err })
 	sc.Step(`^it is not accepted, because of (.*)$`, func(quotedTexts string) error {
