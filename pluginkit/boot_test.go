@@ -87,8 +87,8 @@ func newBoot(t *testing.T, store pluginkit.PluginStore) *pluginkit.Boot {
 	return boot
 }
 
-// held returns every record store holds.
-func held(t *testing.T, store *countingStore) map[string]pluginkit.PluginRecord {
+// storedRecords returns the records of store by plugin id, stopping t when it cannot read them.
+func storedRecords(t *testing.T, store *countingStore) map[string]pluginkit.PluginRecord {
 	t.Helper()
 	records, err := store.inner.Records(t.Context())
 	if err != nil {
@@ -158,7 +158,7 @@ func TestRegisterRecordsAPluginItHasNeverSeenAsActive(t *testing.T) {
 
 	wantEqual(t, "registered", registeredIDs(outcome), []string{"events", "feed"})
 	wantEqual(t, "writes", store.writes, []string{"activate events", "activate feed"})
-	wantEqual(t, "records", held(t, store), map[string]pluginkit.PluginRecord{
+	wantEqual(t, "records", storedRecords(t, store), map[string]pluginkit.PluginRecord{
 		"events": record("events", pluginkit.PluginActive), "feed": record("feed", pluginkit.PluginActive),
 	})
 }
@@ -272,7 +272,7 @@ func TestBootPausePausesAPluginAtTheApplicationsOwnStep(t *testing.T) {
 	})
 
 	assertErrorFree(t, err)
-	wantEqual(t, "records", held(t, store), map[string]pluginkit.PluginRecord{"forum": {
+	wantEqual(t, "records", storedRecords(t, store), map[string]pluginkit.PluginRecord{"forum": {
 		ID: "forum", State: pluginkit.PluginPaused, Step: pluginkit.StepRoles, LastError: "the role \"editor\" is taken",
 	}})
 }
@@ -342,7 +342,7 @@ func TestStartedActivatesAPausedPluginThatStarted(t *testing.T) {
 
 	assertErrorFree(t, err)
 	wantEqual(t, "writes", store.writes, []string{"activate feed"})
-	wantEqual(t, "feed", held(t, store)["feed"], record("feed", pluginkit.PluginActive))
+	wantEqual(t, "feed", storedRecords(t, store)["feed"], record("feed", pluginkit.PluginActive))
 }
 
 func TestStartedWritesNothingWhenTheContextEnded(t *testing.T) {
