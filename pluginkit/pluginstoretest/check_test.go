@@ -104,6 +104,21 @@ func clearUnknownSteps(_, after map[string]pluginkit.PluginRecord) {
 	}
 }
 
+// updateEveryRecord gives every record the state, step and error the write gave to one the store held before.
+func updateEveryRecord(before, after map[string]pluginkit.PluginRecord) {
+	for id, oldRecord := range before {
+		updatedRecord := after[id]
+		if updatedRecord == oldRecord {
+			continue
+		}
+		for otherID := range after {
+			updatedRecord.ID = otherID
+			after[otherID] = updatedRecord
+		}
+		return
+	}
+}
+
 func TestEachContractCheckCatchesAStoreThatBreaksIt(t *testing.T) {
 	checks := contractChecks()
 	storesByCheck := map[string]pluginkit.PluginStore{
@@ -112,10 +127,12 @@ func TestEachContractCheckCatchesAStoreThatBreaksIt(t *testing.T) {
 		"activating a plugin it never saw records it active":               faultyStore{NewMemory(), dropNewRecords},
 		"activating an active plugin keeps it active":                      faultyStore{NewMemory(), dropUnchangedRecords},
 		"activating a paused plugin clears its step and its error":         faultyStore{NewMemory(), restoreOldFailures},
-		"activating a plugin keeps every other record":                     faultyStore{NewMemory(), dropUnchangedRecords},
+		"activating a plugin keeps every other record":                     faultyStore{NewMemory(), updateEveryRecord},
 		"pausing a plugin it never saw records its step and its error":     faultyStore{NewMemory(), dropNewRecords},
 		"pausing an active plugin keeps its failure":                       faultyStore{NewMemory(), restoreOldFailures},
 		"pausing a paused plugin keeps the newer step and the newer error": faultyStore{NewMemory(), restoreOldFailures},
+		"pausing a paused plugin with the same failure keeps it":           faultyStore{NewMemory(), dropUnchangedRecords},
+		"pausing a plugin keeps every other record":                        faultyStore{NewMemory(), updateEveryRecord},
 		"a step word the store never saw is kept as written":               faultyStore{NewMemory(), clearUnknownSteps},
 	}
 	if len(storesByCheck) != len(checks) {

@@ -62,11 +62,10 @@ func activationChecks() map[string]contractCheck {
 			checkRecords(t, store, activeRecord("events"))
 		},
 		"activating a plugin keeps every other record": func(t testing.TB, store pluginkit.PluginStore) {
-			failOnWriteError(t, store.Pause(t.Context(), "feed", pluginkit.StepStart, "no route table"))
+			otherRecords := recordOtherPlugins(t, store)
+			failOnWriteError(t, store.Pause(t.Context(), "events", pluginkit.StepRegister, "a setting is missing"))
 			failOnWriteError(t, store.Activate(t.Context(), "events"))
-			checkRecords(t, store, activeRecord("events"), pausedRecord(pluginkit.Failure{
-				ID: "feed", Step: pluginkit.StepStart, Reason: "no route table",
-			}))
+			checkRecords(t, store, append(otherRecords, activeRecord("events"))...)
 		},
 	}
 }
@@ -93,6 +92,21 @@ func pauseChecks() map[string]contractCheck {
 			checkRecords(t, store, pausedRecord(pluginkit.Failure{
 				ID: "events", Step: pluginkit.StepStart, Reason: "no route table",
 			}))
+		},
+		"pausing a paused plugin with the same failure keeps it": func(t testing.TB, store pluginkit.PluginStore) {
+			failOnWriteError(t, store.Pause(t.Context(), "events", pluginkit.StepRegister, "a setting is missing"))
+			failOnWriteError(t, store.Pause(t.Context(), "events", pluginkit.StepRegister, "a setting is missing"))
+			checkRecords(t, store, pausedRecord(pluginkit.Failure{
+				ID: "events", Step: pluginkit.StepRegister, Reason: "a setting is missing",
+			}))
+		},
+		"pausing a plugin keeps every other record": func(t testing.TB, store pluginkit.PluginStore) {
+			otherRecords := recordOtherPlugins(t, store)
+			failOnWriteError(t, store.Activate(t.Context(), "events"))
+			failOnWriteError(t, store.Pause(t.Context(), "events", pluginkit.StepRegister, "a setting is missing"))
+			checkRecords(t, store, append(otherRecords, pausedRecord(pluginkit.Failure{
+				ID: "events", Step: pluginkit.StepRegister, Reason: "a setting is missing",
+			}))...)
 		},
 		"a step word the store never saw is kept as written": func(t testing.TB, store pluginkit.PluginStore) {
 			failOnWriteError(t, store.Pause(t.Context(), "events", pluginkit.Step("crash"), "the site stopped answering"))
@@ -122,6 +136,17 @@ func recordsByID(records []pluginkit.PluginRecord) map[string]pluginkit.PluginRe
 		byID[record.ID] = record
 	}
 	return byID
+}
+
+// recordOtherPlugins records an active and a paused plugin in store, and returns their records.
+func recordOtherPlugins(t testing.TB, store pluginkit.PluginStore) []pluginkit.PluginRecord {
+	t.Helper()
+	failOnWriteError(t, store.Activate(t.Context(), "gallery"))
+	failOnWriteError(t, store.Pause(t.Context(), "feed", pluginkit.StepStart, "no route table"))
+	return []pluginkit.PluginRecord{
+		activeRecord("gallery"),
+		pausedRecord(pluginkit.Failure{ID: "feed", Step: pluginkit.StepStart, Reason: "no route table"}),
+	}
 }
 
 // failOnWriteError stops t when the store rejected a write.
