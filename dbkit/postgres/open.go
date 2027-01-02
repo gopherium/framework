@@ -72,7 +72,7 @@ const maxLockTimeout = math.MaxInt32 * time.Millisecond
 type Options struct {
 	// MaxConns caps the connections the pool and its database/sql view hold together, from 2 to 2147483647.
 	MaxConns int
-	// LockTimeout caps each wait for a lock, from 1ms to 596h31m23.647s, and zero keeps the address or server setting.
+	// LockTimeout caps each lock wait in PostgreSQL, from 1ms to 596h31m23.647s. Zero keeps the address or server setting.
 	LockTimeout time.Duration
 }
 
