@@ -90,6 +90,34 @@ Feature: Booting plugins and pausing the one that fails
       | inactive      |
       | not installed |
 
+  Scenario: A plugin the application turns off is not registered at the next boot
+    Given the compiled plugins "events" and "feed"
+    And the store records "events" and "feed" as active
+    And the application turns "feed" off
+    When the application boots its plugins
+    Then "events" started
+    And the Register of "feed" never ran
+    And the store records "feed" as inactive with no error
+
+  Scenario: A paused plugin the application turns off is not tried again
+    Given the compiled plugins "events" and "feed"
+    And the store records "events" as active
+    And the store records "feed" as paused at "register" with "a setting is missing"
+    And the application turns "feed" off
+    When the application boots its plugins
+    Then "events" started
+    And the Register of "feed" never ran
+    And the store records "feed" as inactive with no step and no error
+
+  Scenario: An inactive plugin the application turns on starts at the next boot
+    Given the compiled plugins "events" and "feed"
+    And the store records "events" as active
+    And the store records "feed" as inactive
+    And the application turns "feed" on
+    When the application boots its plugins
+    Then "events" and "feed" started, in that order
+    And the store records "feed" as active with no error
+
   Scenario: A paused plugin that now starts is active again with no step and no error
     Given the compiled plugins "events" and "feed"
     And the store records "events" as active

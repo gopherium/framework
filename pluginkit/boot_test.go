@@ -42,6 +42,15 @@ func (s *countingStore) Activate(ctx context.Context, id string) error {
 	return s.inner.Activate(ctx, id)
 }
 
+// Deactivate notes the write and deactivates id, or answers the failure it was told.
+func (s *countingStore) Deactivate(ctx context.Context, id string) error {
+	s.writes = append(s.writes, "deactivate "+id)
+	if s.writeErr != nil {
+		return s.writeErr
+	}
+	return s.inner.Deactivate(ctx, id)
+}
+
 // Pause notes the write and pauses id at step with reason, or answers the failure it was told.
 func (s *countingStore) Pause(ctx context.Context, id string, step pluginkit.Step, reason string) error {
 	s.writes = append(s.writes, "pause "+id+" at "+string(step)+": "+reason)

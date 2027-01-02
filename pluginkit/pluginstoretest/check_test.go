@@ -58,6 +58,11 @@ func (s faultyStore) Activate(ctx context.Context, id string) error {
 	return s.writeWithFault(func() error { return s.Memory.Activate(ctx, id) })
 }
 
+// Deactivate deactivates id, then applies the fault.
+func (s faultyStore) Deactivate(ctx context.Context, id string) error {
+	return s.writeWithFault(func() error { return s.Memory.Deactivate(ctx, id) })
+}
+
 // Pause pauses id at step with reason, then applies the fault.
 func (s faultyStore) Pause(ctx context.Context, id string, step pluginkit.Step, reason string) error {
 	return s.writeWithFault(func() error { return s.Memory.Pause(ctx, id, step, reason) })
@@ -82,6 +87,11 @@ func dropNewRecords(before, after map[string]pluginkit.PluginRecord) {
 // dropUnchangedRecords removes each record the write left as it was.
 func dropUnchangedRecords(before, after map[string]pluginkit.PluginRecord) {
 	maps.DeleteFunc(after, func(id string, record pluginkit.PluginRecord) bool { return before[id] == record })
+}
+
+// restoreOldRecords gives each record the store held before the write its old content back.
+func restoreOldRecords(before, after map[string]pluginkit.PluginRecord) {
+	maps.Copy(after, before)
 }
 
 // restoreOldFailures gives each record the store held before the write its old step and error back.
@@ -126,10 +136,17 @@ func TestEachContractCheckCatchesAStoreThatBreaksIt(t *testing.T) {
 		"one read answers every plugin by its id":                          faultyStore{NewMemory(), dropUnchangedRecords},
 		"activating a plugin it never saw records it active":               faultyStore{NewMemory(), dropNewRecords},
 		"activating an active plugin keeps it active":                      faultyStore{NewMemory(), dropUnchangedRecords},
+		"activating an inactive plugin records it active":                  faultyStore{NewMemory(), restoreOldRecords},
 		"activating a paused plugin clears its step and its error":         faultyStore{NewMemory(), restoreOldFailures},
 		"activating a plugin keeps every other record":                     faultyStore{NewMemory(), updateEveryRecord},
+		"deactivating a plugin it never saw records it inactive":           faultyStore{NewMemory(), dropNewRecords},
+		"deactivating an active plugin records it inactive":                faultyStore{NewMemory(), restoreOldRecords},
+		"deactivating an inactive plugin keeps it inactive":                faultyStore{NewMemory(), dropUnchangedRecords},
+		"deactivating a paused plugin clears its step and its error":       faultyStore{NewMemory(), restoreOldFailures},
+		"deactivating a plugin keeps every other record":                   faultyStore{NewMemory(), updateEveryRecord},
 		"pausing a plugin it never saw records its step and its error":     faultyStore{NewMemory(), dropNewRecords},
 		"pausing an active plugin keeps its failure":                       faultyStore{NewMemory(), restoreOldFailures},
+		"pausing an inactive plugin records its step and its error":        faultyStore{NewMemory(), restoreOldRecords},
 		"pausing a paused plugin keeps the newer step and the newer error": faultyStore{NewMemory(), restoreOldFailures},
 		"pausing a paused plugin with the same failure keeps it":           faultyStore{NewMemory(), dropUnchangedRecords},
 		"pausing a plugin keeps every other record":                        faultyStore{NewMemory(), updateEveryRecord},

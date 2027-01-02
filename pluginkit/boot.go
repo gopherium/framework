@@ -89,7 +89,7 @@ func (b *Boot) activate(ctx context.Context, id string) error {
 	return runWithRecover(ctx, "activate "+id, func(ctx context.Context) error { return b.store.Activate(ctx, id) })
 }
 
-// Started pauses each plugin that failed to migrate or start, and activates each paused plugin that started.
+// Started pauses each plugin that failed to migrate or start, and activates each started one the boot read as paused.
 func (b *Boot) Started(ctx context.Context, outcome StartOutcome) error {
 	if err := b.pauseEach(ctx, outcome.Failed); err != nil {
 		return err

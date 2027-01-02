@@ -3,7 +3,9 @@
 package pluginstoretest_test
 
 import (
+	"fmt"
 	"maps"
+	"sync"
 	"testing"
 
 	"github.com/gopherium/framework/pluginkit"
@@ -37,5 +39,30 @@ func TestMemoryRecordsAreACopyOfWhatItHolds(t *testing.T) {
 
 	if len(again) != 1 {
 		t.Errorf("Records() after a change to the last answer = %+v, want events still held", again)
+	}
+}
+
+func TestMemoryKeepsWritesFromSeveralGoroutinesAtOnce(t *testing.T) {
+	store := pluginstoretest.NewMemory()
+	writes := []func(id string) error{
+		func(id string) error { return store.Activate(t.Context(), id) },
+		func(id string) error { return store.Deactivate(t.Context(), id) },
+		func(id string) error { return store.Pause(t.Context(), id, pluginkit.StepStart, "no route table") },
+	}
+	var group sync.WaitGroup
+
+	for index := range 8 {
+		for _, write := range writes {
+			group.Go(func() {
+				if err := write(fmt.Sprintf("plugin-%d", index)); err != nil {
+					t.Errorf("a write for plugin-%d = %v, want nil", index, err)
+				}
+			})
+		}
+	}
+	group.Wait()
+
+	if got, _ := store.Records(t.Context()); len(got) != 8 {
+		t.Errorf("Records() = %v, want the 8 plugins", got)
 	}
 }
