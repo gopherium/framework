@@ -311,6 +311,11 @@ func TestAWrongDIDStopsTheList(t *testing.T) {
 			list.Plugins[1].DID, plugin.DID = "did:example:gallery", "did:example:gallery"
 			list.Plugins = append(list.Plugins, plugin)
 		}, []string{`plugin "photos": the did "did:example:gallery" is the one of the plugin "gallery"`}},
+		{"the did of a listed plugin for a new one before it", func(list *catalog.List) {
+			plugin := newPlugin("photos", "Photos", "0.0.1")
+			plugin.DID = "did:example:events"
+			list.Plugins = append([]catalog.Plugin{plugin}, list.Plugins...)
+		}, []string{`plugin "photos": the did "did:example:events" is the one of the plugin "events"`}},
 	})
 }
 

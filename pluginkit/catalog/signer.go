@@ -179,8 +179,9 @@ func checkPlugins(list List, lastPlugins []Plugin, now time.Time) error {
 	var errs []error
 	for i, plugin := range list.Plugins {
 		lastPlugin := pluginOf(lastPlugins, plugin.ID)
-		pluginErrs := []error{
-			checkVersions(plugin), checkDID(plugin, lastPlugin.DID, list.Plugins[:i]), checkSourcesNotReused(plugin, lastPlugin),
+		pluginErrs := []error{checkVersions(plugin), checkSourcesNotReused(plugin, lastPlugin)}
+		if plugin.DID != lastPlugin.DID {
+			pluginErrs = append(pluginErrs, checkDID(plugin, lastPlugin.DID, slices.Concat(lastPlugins, list.Plugins[:i])))
 		}
 		if !listedIDPattern.MatchString(plugin.ID) {
 			pluginErrs = append(pluginErrs, errors.New("its id can only have lower case letters, digits and hyphens, "+
