@@ -42,6 +42,8 @@ func (r Rules) CheckPlugin(plugin Plugin, listedPlugins []Plugin) error {
 		{plugin.Description != listedPlugin.Description,
 			field{"description", plugin.Description}.checkText(r.MaxDescriptionLength)},
 		{!slices.Equal(plugin.Authors, listedPlugin.Authors), r.checkAuthors(plugin.Authors, listedPlugin.Authors)},
+		{!slices.Equal(plugin.SecurityContacts, listedPlugin.SecurityContacts),
+			checkSecurityContacts(plugin.SecurityContacts, listedPlugin.SecurityContacts)},
 		{plugin.License != listedPlugin.License, r.checkLicense(plugin.License)},
 		{plugin.SourceURL != listedPlugin.SourceURL, field{"source_url", plugin.SourceURL}.checkURL()},
 	} {
@@ -101,6 +103,20 @@ func (r Rules) checkAuthors(authors, listedAuthors []Author) error {
 			urlErr = field{"url", author.URL}.checkOptionalURL()
 		}
 		errs = append(errs, labelErrors(fmt.Sprintf("the author %d", i+1), nameErr, urlErr))
+	}
+	return errors.Join(errs...)
+}
+
+// checkSecurityContacts returns what is wrong with contacts, and accepts each one that listedContacts have.
+func checkSecurityContacts(contacts, listedContacts []SecurityContact) error {
+	if len(contacts) == 0 {
+		return errors.New("there is no security contact, a page that says how to report a security problem")
+	}
+	var errs []error
+	for i, contact := range contacts {
+		if !slices.Contains(listedContacts, contact) {
+			errs = append(errs, labelErrors(fmt.Sprintf("the security contact %d", i+1), field{"url", contact.URL}.checkURL()))
+		}
 	}
 	return errors.Join(errs...)
 }

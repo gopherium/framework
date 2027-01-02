@@ -43,8 +43,9 @@ func newList() catalog.List {
 			}},
 			{
 				ID: "events", Name: "Events", Description: "Takes reservations.",
-				Authors: []catalog.Author{{Name: "Maria Perez", URL: "https://example.com/maria"}},
-				License: "Apache-2.0", SourceURL: "https://example.com/maria/events",
+				Authors:          []catalog.Author{{Name: "Maria Perez", URL: "https://example.com/maria"}},
+				SecurityContacts: []catalog.SecurityContact{{URL: "https://example.com/maria/security"}},
+				License:          "Apache-2.0", SourceURL: "https://example.com/maria/events",
 				Versions: []catalog.PluginVersion{
 					{Version: "0.0.2", PublishedAt: january(2), Builds: []catalog.Build{newBuild("0.0.2", "store-22")}},
 					{Version: "0.0.1", PublishedAt: january(1),

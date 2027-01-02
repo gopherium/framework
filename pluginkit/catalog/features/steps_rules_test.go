@@ -28,7 +28,8 @@ func newRulesWorld() *rulesWorld {
 		rules: catalog.Rules{MaxIDLength: 38, MaxNameLength: 50, MaxDescriptionLength: 140},
 		template: catalog.Plugin{
 			Description: "Does one thing.", License: "MIT", SourceURL: "https://example.com/source",
-			Authors: []catalog.Author{{Name: "Maria Perez"}},
+			Authors:          []catalog.Author{{Name: "Maria Perez"}},
+			SecurityContacts: []catalog.SecurityContact{{URL: "https://example.com/security"}},
 		},
 	}
 }
@@ -105,6 +106,7 @@ func bindRulesSteps(sc *godog.ScenarioContext, w *rulesWorld) {
 	sc.Step(`^an author's plugin has the authors "([^"]*)" and "([^"]*)"$`, func(name, otherName string) {
 		w.template.Authors = []catalog.Author{{Name: name}, {Name: otherName}}
 	})
+	sc.Step(`^an author's plugin has no security contact$`, func() { w.template.SecurityContacts = nil })
 	sc.Step(`^an author offers the plugin "([^"]*)" called "([^"]*)"$`, w.offerPlugin)
 	sc.Step(`^an author offers the plugin "([^"]*)" with the versions "([^"]*)"$`, w.offerVersions)
 	sc.Step(`^the author of "([^"]*)" offers the version (\S+)$`, func(id, version string) error {

@@ -18,6 +18,7 @@ func TestAListFileIsReadWithEveryField(t *testing.T) {
 		"plugins": [{
 			"id": "events", "name": "Events", "description": "Takes reservations.",
 			"authors": [{"name": "Maria Perez", "url": "https://example.com/maria"}, {"name": "Ana Lopez"}],
+			"security": [{"url": "https://example.com/maria/security"}],
 			"license": "Apache-2.0", "source_url": "https://example.com/maria/events",
 			"closed_reason": "it lets strangers read drafts",
 			"versions": [{"version": "0.0.1", "published_at": "2027-01-01T00:00:00Z",
@@ -32,8 +33,9 @@ func TestAListFileIsReadWithEveryField(t *testing.T) {
 		Stores: []catalog.Store{{Version: "0.22.0", Platform: "linux/amd64", Checksum: "c2", Archive: archive}},
 		Plugins: []catalog.Plugin{{
 			ID: "events", Name: "Events", Description: "Takes reservations.",
-			Authors: []catalog.Author{{Name: "Maria Perez", URL: "https://example.com/maria"}, {Name: "Ana Lopez"}},
-			License: "Apache-2.0", SourceURL: "https://example.com/maria/events",
+			Authors:          []catalog.Author{{Name: "Maria Perez", URL: "https://example.com/maria"}, {Name: "Ana Lopez"}},
+			SecurityContacts: []catalog.SecurityContact{{URL: "https://example.com/maria/security"}},
+			License:          "Apache-2.0", SourceURL: "https://example.com/maria/events",
 			ClosedReason: "it lets strangers read drafts",
 			Versions: []catalog.PluginVersion{{Version: "0.0.1", PublishedAt: january(1),
 				Builds: []catalog.Build{{StoreChecksum: "c2", Checksum: "c3", Archive: archive}}}},

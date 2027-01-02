@@ -22,8 +22,9 @@ func newRules() catalog.Rules {
 func newPlugin(id, name string, versions ...string) catalog.Plugin {
 	plugin := catalog.Plugin{
 		ID: id, Name: name, Description: "Shows photos.", License: "MIT",
-		Authors:   []catalog.Author{{Name: "Maria Perez", URL: "https://example.com/maria"}},
-		SourceURL: "https://example.com/maria/" + id,
+		Authors:          []catalog.Author{{Name: "Maria Perez", URL: "https://example.com/maria"}},
+		SecurityContacts: []catalog.SecurityContact{{URL: "https://example.com/maria/security"}},
+		SourceURL:        "https://example.com/maria/" + id,
 	}
 	for _, version := range versions {
 		plugin.Versions = append(plugin.Versions, catalog.PluginVersion{Version: version})
@@ -55,6 +56,9 @@ func TestAPluginThatFollowsTheRulesIsAccepted(t *testing.T) {
 		"an author without an address":    func(plugin *catalog.Plugin) { plugin.Authors[0].URL = "" },
 		"two authors": func(plugin *catalog.Plugin) {
 			plugin.Authors = append(plugin.Authors, catalog.Author{Name: "Ana Lopez"})
+		},
+		"two security contacts": func(plugin *catalog.Plugin) {
+			plugin.SecurityContacts = append(plugin.SecurityContacts, catalog.SecurityContact{URL: "https://example.com/help"})
 		},
 		"another license": func(plugin *catalog.Plugin) { plugin.License = "Apache-2.0" },
 	} {
@@ -143,7 +147,7 @@ func TestAWrongDescriptionIsRejected(t *testing.T) {
 	}
 }
 
-func TestAWrongAuthorLicenseOrSourceIsRejected(t *testing.T) {
+func TestAWrongAuthorContactLicenseOrSourceIsRejected(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -157,6 +161,13 @@ func TestAWrongAuthorLicenseOrSourceIsRejected(t *testing.T) {
 		{"a long author", func(plugin *catalog.Plugin) { plugin.Authors[0].Name = strings.Repeat("M", 31) }, "at most 30"},
 		{"an author without https", func(plugin *catalog.Plugin) { plugin.Authors[0].URL = "http://example.com" },
 			"the author 1: the url has to be an https address"},
+		{"no security contact", func(plugin *catalog.Plugin) { plugin.SecurityContacts = nil },
+			"there is no security contact"},
+		{"a security contact without an address", func(plugin *catalog.Plugin) { plugin.SecurityContacts[0].URL = "" },
+			"the security contact 1: the url has to be an https address"},
+		{"a mail address as the security contact", func(plugin *catalog.Plugin) {
+			plugin.SecurityContacts[0].URL = "mailto:security@example.com"
+		}, "the security contact 1: the url has to be an https address"},
 		{"no license", func(plugin *catalog.Plugin) { plugin.License = "" }, `the license ""`},
 		{"another license", func(plugin *catalog.Plugin) { plugin.License = "GPL-2.0-only" }, "of: Apache-2.0, MIT"},
 		{"a license in lower case", func(plugin *catalog.Plugin) { plugin.License = "mit" }, `the license "mit"`},
@@ -177,14 +188,16 @@ func TestAWrongAuthorLicenseOrSourceIsRejected(t *testing.T) {
 	}
 }
 
-func TestTheErrorCountsTheAuthors(t *testing.T) {
+func TestTheErrorCountsTheAuthorsAndTheSecurityContacts(t *testing.T) {
 	t.Parallel()
 
 	plugin := newPlugin("photos", "Photos", "0.0.1")
 	plugin.Authors = append(plugin.Authors, catalog.Author{Name: "!", URL: "example.com"})
+	plugin.SecurityContacts = append(plugin.SecurityContacts, catalog.SecurityContact{URL: "example.com"})
 
 	checkRejected(t, plugin, "cannot be listed:\nthe author 2: the name \"!\" has no letter and no digit\n"+
-		"the author 2: the url has to be an https address without a user name and a password")
+		"the author 2: the url has to be an https address without a user name and a password\n"+
+		"the security contact 2: the url has to be an https address without a user name and a password")
 }
 
 func TestVersionsInOrderAreAccepted(t *testing.T) {
@@ -228,7 +241,7 @@ func TestEveryBrokenRuleIsNamedAtOnce(t *testing.T) {
 	t.Parallel()
 
 	checkRejected(t, catalog.Plugin{ID: "Photos_1"}, `"Photos_1"`, "the name", "the description", "no author",
-		"the license", "source_url", "no version")
+		"no security contact", "the license", "source_url", "no version")
 }
 
 func TestNoNewPluginPassesEmptyRules(t *testing.T) {
@@ -264,6 +277,10 @@ func TestWhatChangesInAListedPluginIsChecked(t *testing.T) {
 		"the author 1: the url": func(plugin *catalog.Plugin) {
 			plugin.Authors = []catalog.Author{{Name: "Maria Perez", URL: "example.com"}}
 		},
+		"no security contact": func(plugin *catalog.Plugin) { plugin.SecurityContacts = nil },
+		"the security contact 1: the url": func(plugin *catalog.Plugin) {
+			plugin.SecurityContacts = []catalog.SecurityContact{{}}
+		},
 		"the license": func(plugin *catalog.Plugin) { plugin.License = "" },
 		"source_url":  func(plugin *catalog.Plugin) { plugin.SourceURL = "" },
 		"no version":  func(plugin *catalog.Plugin) { plugin.Versions = nil },
@@ -298,6 +315,20 @@ func TestTheNameAndTheAddressOfAnAuthorAreCheckedApart(t *testing.T) {
 		if err := newRules().CheckPlugin(plugin, []catalog.Plugin{listedPlugin}); err != nil {
 			t.Errorf("CheckPlugin() = %v for %s, want nil", err, name)
 		}
+	}
+}
+
+func TestAListedSecurityContactIsNotCheckedAgain(t *testing.T) {
+	t.Parallel()
+
+	listedContact := catalog.SecurityContact{URL: "http://example.com"}
+	listedPlugin := newPlugin("photos", "Photos", "0.0.1")
+	listedPlugin.SecurityContacts = []catalog.SecurityContact{listedContact}
+	plugin := listedPlugin
+	plugin.SecurityContacts = []catalog.SecurityContact{{URL: "https://example.com/maria/security"}, listedContact}
+
+	if err := newRules().CheckPlugin(plugin, []catalog.Plugin{listedPlugin}); err != nil {
+		t.Errorf("CheckPlugin() = %v for one more security contact, want nil", err)
 	}
 }
 
