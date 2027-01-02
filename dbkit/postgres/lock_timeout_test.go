@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/url"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -104,7 +106,15 @@ func TestOpenRejectsALockTimeoutOutOfRange(t *testing.T) {
 func TestEveryConnectionGetsTheLockTimeoutInWholeMilliseconds(t *testing.T) {
 	t.Parallel()
 
-	address := openFresh(t) + "&LOCK_TIMEOUT=0&options=-c%20lock_timeout%3D0"
+	server, err := url.Parse(openFresh(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := server.Query()
+	query.Set("LOCK_TIMEOUT", "0")
+	query.Set("options", "-c lock_timeout=0")
+	server.RawQuery = strings.ReplaceAll(query.Encode(), "+", "%20")
+	address := server.String()
 	for _, c := range []struct {
 		name        string
 		lockTimeout time.Duration
